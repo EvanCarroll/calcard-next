@@ -144,11 +144,45 @@ impl VCard {
                     );
                 }
                 VCardProperty::Birthplace | VCardProperty::Deathplace => {
+                    let kind = Value::Element(JSContactValue::Kind(
+                        if entry.entry.name == VCardProperty::Birthplace {
+                            JSContactKind::Birth
+                        } else {
+                            JSContactKind::Death
+                        },
+                    ));
+                    // The place is a property of the Anniversary that BDAY or
+                    // DEATHDATE converts to, which the sort puts first. An
+                    // Anniversary must have a date, so without one there is
+                    // nothing to put the place in, and it is not converted.
+                    let anniversary = state
+                        .entries
+                        .get(&Key::Property(JSContactProperty::Anniversaries))
+                        .and_then(|anniversaries| anniversaries.as_object())
+                        .and_then(|anniversaries| {
+                            anniversaries.iter().find(|(_, anniversary)| {
+                                anniversary.as_object().is_some_and(|anniversary| {
+                                    anniversary
+                                        .get(&Key::Property(JSContactProperty::Kind))
+                                        .is_some_and(|value| value == &kind)
+                                })
+                            })
+                        })
+                        .map(|(id, _)| id.to_string().into_owned());
+
                     // Only text and GEO can be mapped
                     let is_geo = matches!(entry.entry.values.first(), Some(VCardValue::Text(uri)) if uri.starts_with("geo:"));
                     if (is_geo || !entry.entry.is_type(&VCardValueType::Uri))
+                        && let Some(anniversary) = anniversary
                         && let Some(text) = entry.to_text()
                     {
+                        if is_geo {
+                            // The "coordinates" property implies VALUE=URI.
+                            entry
+                                .entry
+                                .params
+                                .retain(|param| param.name != VCardParameterName::Value);
+                        }
                         // Extract language and value type
                         let mut params = state.extract_params(
                             &entry.entry.name,
@@ -158,14 +192,6 @@ impl VCard {
 
                         let prop_id = params.prop_id();
                         let alt_id = params.alt_id();
-
-                        let kind = Value::Element(JSContactValue::Kind(
-                            if entry.entry.name == VCardProperty::Birthplace {
-                                JSContactKind::Birth
-                            } else {
-                                JSContactKind::Death
-                            },
-                        ));
 
                         let patch_prop = if params.language.is_some() {
                             &entry.entry.name
@@ -223,36 +249,24 @@ impl VCard {
                                 text,
                             )]));
 
+                            // The anniversary the place refers to, or else the
+                            // first one of its kind.
                             let patch_id =
                                 state.with_object(JSContactProperty::Anniversaries, |entries| {
-                                    // The anniversary the place refers to, or else the
-                                    // first one of its kind.
-                                    let position = patch_id
-                                        .and_then(|patch_id| {
-                                            let patch_id = Key::Owned(patch_id);
+                                    let patch_id = patch_id
+                                        .filter(|patch_id| {
                                             entries
-                                                .iter()
-                                                .position(|(k, v)| *k == patch_id && v.is_object())
+                                                .get(&Key::Owned(patch_id.clone()))
+                                                .is_some_and(|anniversary| anniversary.is_object())
                                         })
-                                        .or_else(|| {
-                                            entries.iter().position(|(_, v)| {
-                                                v.as_object().is_some_and(|obj| {
-                                                    obj.iter().any(|(k, v)| {
-                                                        k == &Key::Property(JSContactProperty::Kind)
-                                                            && v == &kind
-                                                    })
-                                                })
-                                            })
-                                        });
-                                    if let Some((key, Value::Object(anniversary))) = position
-                                        .and_then(|position| entries.as_mut_vec().get_mut(position))
+                                        .unwrap_or(anniversary);
+                                    if let Some(Value::Object(anniversary)) =
+                                        entries.get_mut(&Key::Owned(patch_id.clone()))
                                     {
                                         anniversary
                                             .insert(Key::Property(JSContactProperty::Place), place);
-                                        key.to_string().into_owned()
-                                    } else {
-                                        entries.insert_named(prop_id, place)
                                     }
+                                    patch_id
                                 });
 
                             entry.set_converted_to::<I>(&[
