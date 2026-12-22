@@ -5,7 +5,7 @@
  */
 
 use super::duration_from_midnight;
-use jiff::{Zoned, civil, tz::TimeZone};
+use jiff::{ZonedDateTime, civil, tz::TimeZone};
 use std::ops;
 
 /// Returns the number of days between 1970-01-01 and the given proleptic
@@ -105,14 +105,17 @@ pub(crate) fn add_time_to_date(
     tz: &TimeZone,
     date: civil::Date,
     time: civil::Time,
-) -> Option<Zoned> {
-    if let Ok(dt) = tz.to_ambiguous_zoned(date.to_datetime(time)).unambiguous() {
+) -> Option<ZonedDateTime> {
+    if let Ok(dt) = tz
+        .to_ambiguous_zoned_datetime(date.to_datetime(time))
+        .unambiguous()
+    {
         return Some(dt);
     }
     // If the day is a daylight saving time, the above code might not work, and we
     // can try to get a valid datetime by adding the `time` as a duration instead.
     let dt = tz
-        .to_ambiguous_zoned(date.to_datetime(civil::Time::midnight()))
+        .to_ambiguous_zoned_datetime(date.to_datetime(civil::Time::midnight()))
         .unambiguous()
         .ok()?;
     let day_duration = duration_from_midnight(time);

@@ -29,7 +29,7 @@ use crate::{
     },
 };
 use ahash::{AHashMap, AHashSet};
-use jiff::{SignedDuration, Timestamp, Zoned, civil};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil};
 use jmap_tools::{Key, Map, Value};
 use std::{borrow::Cow, str::FromStr};
 
@@ -58,8 +58,8 @@ pub struct JSCalendarInstance<'x, I: JSCalendarId, B: JSCalendarId> {
     /// `recurrenceRule`, `recurrenceOverrides` and the other recurrence
     /// properties.
     pub object: JSCalendar<'x, I, B>,
-    pub start: Zoned,
-    pub end: Zoned,
+    pub start: ZonedDateTime,
+    pub end: ZonedDateTime,
 }
 
 /// An error expanding an entry.
@@ -472,10 +472,10 @@ fn expand_entry<'x, I: JSCalendarId, B: JSCalendarId>(
 /// `timeZone`), and a patched `duration` or `due`.
 fn placement<I: JSCalendarId, B: JSCalendarId>(
     anchor: &Anchor,
-    original: &Zoned,
+    original: &ZonedDateTime,
     rid: civil::DateTime,
     patch: Option<&JSMap<'_, I, B>>,
-) -> Option<(Zoned, Length)> {
+) -> Option<(ZonedDateTime, Length)> {
     let Some(patch) = patch else {
         return Some((original.clone(), anchor.length));
     };

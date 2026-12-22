@@ -1,3 +1,8 @@
+calcard-next 4.0.0 (unreleased)
+===============================
+- **Breaking:** updated [`jiff`](https://docs.rs/jiff) from 0.2 to 1.1. Its types are part of the public API, so callers must also use `jiff` 1.x, which renames `Zoned` to `ZonedDateTime` and `to_zoned` to `to_zoned_datetime`. `Tz` ids are unchanged. The bundled IANA time zone database is now 2026f (was 2026e).
+- Updated the other dependencies to their latest versions. `ahash` 0.8.17 uses `getrandom` 0.4 and enables its `wasm_js` backend itself, so `wasm32-unknown-unknown` builds no longer have to depend on `getrandom` 0.3 to enable it.
+
 calcard-next 3.0.1 (2026-11-10)
 ===============================
 - Fix: `JSCalendar::diagnostics` no longer reports `description` and `descriptionContentType` on a Group as `MisplacedProperty`; both are Group properties (RFC 8984, Section 5.3; draft-ietf-calext-jscalendarbis, Section 4.3), and their values are now checked as strings (#8).

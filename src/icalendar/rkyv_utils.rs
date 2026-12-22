@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::common::{ArchivedPartialDateTime, timezone::Tz};
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 
 impl ArchivedICalendar {
     pub fn uids(&self) -> impl Iterator<Item = &str> {
@@ -285,7 +285,7 @@ impl ArchivedUri {
 }
 
 impl ArchivedICalendarPeriod {
-    pub fn time_range(&self, tz: Tz) -> Option<(Zoned, Zoned)> {
+    pub fn time_range(&self, tz: Tz) -> Option<(ZonedDateTime, ZonedDateTime)> {
         match self {
             ArchivedICalendarPeriod::Range { start, end } => {
                 if let (Some(start), Some(end)) = (
@@ -312,7 +312,7 @@ impl ArchivedICalendarPeriod {
 }
 
 impl ArchivedPartialDateTime {
-    pub fn to_date_time_with_tz(&self, tz: Tz) -> Option<Zoned> {
+    pub fn to_date_time_with_tz(&self, tz: Tz) -> Option<ZonedDateTime> {
         self.to_date_time()
             .and_then(|dt| dt.to_date_time_with_tz(tz))
     }

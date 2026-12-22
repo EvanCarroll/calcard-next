@@ -9,7 +9,7 @@ use crate::{
     icalendar::ICalendarComponentType,
     jscalendar::{JSCalendarId, JSCalendarProperty, JSCalendarValue},
 };
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use jmap_tools::{Key, Map, Value};
 
 pub mod convert;
@@ -23,8 +23,8 @@ struct State<'x, I: JSCalendarId, B: JSCalendarId> {
     tz: Option<Tz>,
     tz_end: Option<Tz>,
     tz_rid: Option<Tz>,
-    start: Option<Zoned>,
-    recurrence_id: Option<Zoned>,
+    start: Option<ZonedDateTime>,
+    recurrence_id: Option<ZonedDateTime>,
     is_date: bool,
     /// The JSON pointer of the object, when the conversion reports what it
     /// did not convert.

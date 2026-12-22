@@ -11,7 +11,7 @@ use super::rrule::{NWeekday, RRule};
 use super::utils::ordinal0;
 use super::{monthinfo::MonthInfo, yearinfo::YearInfo};
 use crate::icalendar::ICalendarFrequency;
-use jiff::{Zoned, civil};
+use jiff::{ZonedDateTime, civil};
 
 #[derive(Debug, Clone)]
 pub(crate) struct IterInfo {
@@ -22,7 +22,7 @@ pub(crate) struct IterInfo {
 }
 
 impl IterInfo {
-    pub fn new(rrule: &RRule, dt_start: &Zoned) -> Self {
+    pub fn new(rrule: &RRule, dt_start: &ZonedDateTime) -> Self {
         let year = i32::from(dt_start.year());
         let month = get_month(dt_start);
 

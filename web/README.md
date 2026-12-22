@@ -28,8 +28,7 @@ Then open http://localhost:8080.
 
 The WASM build enables calcard-next's `wasm` feature (32-bit `hashify`) on top of the
 default `jmap` feature, which provides the `jscalendar` and `jscontact` modules the
-conversions depend on. `getrandom` is pulled in with the `js` backend so the
-transitive `ahash` dependency links on `wasm32-unknown-unknown`.
+conversions depend on.
 
 ## Deploy
 

@@ -5,7 +5,7 @@
  */
 
 use ahash::AHashMap;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use jmap_tools::{JsonPointer, Key, Value};
 
 use crate::{
@@ -43,7 +43,7 @@ struct State<I: JSCalendarId, B: JSCalendarId> {
     )>,
     jsid: Option<String>,
     uid: Option<String>,
-    recurrence_id: Option<Zoned>,
+    recurrence_id: Option<ZonedDateTime>,
     /// The RECURRENCE-ID as written, and the zone it was written in.
     recurrence_id_written: Option<(crate::common::DateTimeResult, Option<Tz>)>,
     tz_start: Option<Tz>,

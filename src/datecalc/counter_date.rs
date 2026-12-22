@@ -12,7 +12,7 @@ use super::{
     utils::{is_leap_year, weekday_from_monday},
 };
 use crate::icalendar::ICalendarFrequency;
-use jiff::{Zoned, civil::Weekday};
+use jiff::{ZonedDateTime, civil::Weekday};
 use std::collections::HashSet;
 
 const MINUTES_IN_A_DAY: u32 = 60 * 24;
@@ -304,8 +304,8 @@ impl DateTimeIter {
     }
 }
 
-impl From<&Zoned> for DateTimeIter {
-    fn from(dt: &Zoned) -> Self {
+impl From<&ZonedDateTime> for DateTimeIter {
+    fn from(dt: &ZonedDateTime) -> Self {
         Self {
             year: i32::from(dt.year()),
             month: dt.month() as u32,

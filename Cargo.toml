@@ -15,15 +15,15 @@ resolver = "2"
 
 [dependencies]
 jmap-tools = { version = "0.1.8", optional = true }
-ahash = "0.8.12"
-encodify = "1.0.2"
+ahash = "0.8.17"
+encodify = "1.0.3"
 encoding_rs = { version = "0.8.44", optional = true }
 hashify = "0.3.2"
-jiff = { version = "0.2.41", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
-uuid = { version = "1.29.2", default-features = false, features = ["v5"], optional = true }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
+uuid = { version = "1.29.3", default-features = false, features = ["v5"], optional = true }
 rkyv = { version = "0.8.18", optional = true }
-serde = { version = "1.0.229", features = ["derive"], optional = true }
-serde_json = { version = "1.0.154", optional = true }
+serde = { version = "1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "1.0.157", optional = true }
 thiserror = "2.0.21"
 
 [features]
@@ -39,9 +39,9 @@ wasm = ["jiff/js"]
 legacy-charsets = ["dep:encoding_rs"]
 
 [dev-dependencies]
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 rkyv = { version = "0.8.18" }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 jmap-tools = "0.1.8"
 
 [lib]

@@ -13,7 +13,7 @@ use crate::{
         patch, *,
     },
 };
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use jmap_tools::{JsonPointer, Key, Map, Value};
 
 impl ICalendar {
@@ -2185,7 +2185,10 @@ impl ICalendar {
     }
 }
 
-fn period_to_date_time(value: &ICalendarValue, tz: Tz) -> Option<(Zoned, ICalendarDuration)> {
+fn period_to_date_time(
+    value: &ICalendarValue,
+    tz: Tz,
+) -> Option<(ZonedDateTime, ICalendarDuration)> {
     match value {
         ICalendarValue::Period(ICalendarPeriod::Range { start, end }) => {
             let start = start.to_date_time()?.to_date_time_with_tz(tz)?;
@@ -2223,7 +2226,7 @@ fn override_base<I: JSCalendarId, B: JSCalendarId>(
 /// Section 3.3.5 resolves 02:30 to 03:30; keeping 02:30 keeps a recurrence
 /// set anchored at 02:30 on the following days.
 fn local_timestamp(
-    instant: &Zoned,
+    instant: &ZonedDateTime,
     written: &crate::common::DateTimeResult,
     written_zone: Option<Tz>,
     zone: Tz,

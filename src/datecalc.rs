@@ -20,7 +20,7 @@ mod validate;
 mod yearinfo;
 
 use iterinfo::IterInfo;
-use jiff::{SignedDuration, Zoned, civil};
+use jiff::{SignedDuration, ZonedDateTime, civil};
 use pos_list::build_pos_list;
 pub(crate) use rrule_iter::RRuleIter;
 
@@ -37,26 +37,26 @@ pub(crate) fn duration_from_midnight(time: civil::Time) -> SignedDuration {
 }
 
 #[inline(always)]
-pub(crate) fn get_month(dt: &Zoned) -> u8 {
+pub(crate) fn get_month(dt: &ZonedDateTime) -> u8 {
     dt.month() as u8
 }
 
 #[inline(always)]
-pub(crate) fn get_day(dt: &Zoned) -> i8 {
+pub(crate) fn get_day(dt: &ZonedDateTime) -> i8 {
     dt.day()
 }
 
 #[inline(always)]
-pub(crate) fn get_hour(dt: &Zoned) -> u8 {
+pub(crate) fn get_hour(dt: &ZonedDateTime) -> u8 {
     dt.hour() as u8
 }
 
 #[inline(always)]
-pub(crate) fn get_minute(dt: &Zoned) -> u8 {
+pub(crate) fn get_minute(dt: &ZonedDateTime) -> u8 {
     dt.minute() as u8
 }
 
 #[inline(always)]
-pub(crate) fn get_second(dt: &Zoned) -> u8 {
+pub(crate) fn get_second(dt: &ZonedDateTime) -> u8 {
     dt.second() as u8
 }

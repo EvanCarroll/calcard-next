@@ -121,7 +121,7 @@ fn occurrences(input: &str, default_tz: Tz, limit: usize) -> Vec<(String, String
     events
         .into_iter()
         .map(|(start, end)| {
-            let fmt = |dt: &jiff::Zoned| dt.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
+            let fmt = |dt: &jiff::ZonedDateTime| dt.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
             (fmt(&start), fmt(&end))
         })
         .collect()
@@ -435,7 +435,7 @@ fn recurring_event_with_overrides() {
         if day != jiff::civil::date(2020, 4, 1) {
             let start = day.at(9, 0, 0, 0).in_tz("Europe/London").unwrap();
             let end = &start + jiff::SignedDuration::from_mins(90);
-            let fmt = |dt: &jiff::Zoned| dt.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
+            let fmt = |dt: &jiff::ZonedDateTime| dt.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
             expected.push((fmt(&start), fmt(&end)));
         }
         day = day.checked_add(jiff::Span::new().weeks(1)).unwrap();

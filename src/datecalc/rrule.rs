@@ -13,7 +13,7 @@ use crate::{
     common::timezone::Tz,
     icalendar::{ICalendarFrequency, ICalendarMonth, ICalendarRecurrenceRule},
 };
-use jiff::{Zoned, civil::Weekday};
+use jiff::{ZonedDateTime, civil::Weekday};
 use std::cmp::Ordering;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub struct RRule {
     pub(crate) freq: ICalendarFrequency,
     pub(crate) interval: u16,
     pub(crate) count: Option<u32>,
-    pub(crate) until: Option<Zoned>,
+    pub(crate) until: Option<ZonedDateTime>,
     pub(crate) week_start: Weekday,
     pub(crate) by_set_pos: Vec<i32>,
     pub(crate) by_month: Vec<ICalendarMonth>,
@@ -87,7 +87,7 @@ impl RRule {
             self.until = Tz::Floating.from_local_datetime(
                 until
                     .timestamp()
-                    .to_zoned(jiff::tz::TimeZone::UTC)
+                    .to_zoned_datetime(jiff::tz::TimeZone::UTC)
                     .datetime(),
             );
         }
@@ -101,7 +101,7 @@ pub enum NWeekday {
 }
 
 impl RRule {
-    pub(crate) fn finalize_parsed_rrule(mut self, dt_start: &Zoned) -> Self {
+    pub(crate) fn finalize_parsed_rrule(mut self, dt_start: &ZonedDateTime) -> Self {
         // Can only be set to true if the feature flag is set.
         let by_easter_is_some = self.by_easter.is_some();
 
@@ -185,7 +185,7 @@ impl RRule {
         self
     }
 
-    pub fn validate(self, dt_start: Zoned) -> Result<RRule, RRuleError> {
+    pub fn validate(self, dt_start: ZonedDateTime) -> Result<RRule, RRuleError> {
         let rrule = self.finalize_parsed_rrule(&dt_start);
 
         // Validate required checks (defined by RFC 5545)

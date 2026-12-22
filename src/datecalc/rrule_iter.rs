@@ -10,7 +10,7 @@ use super::utils::add_time_to_date;
 use super::{IterInfo, MAX_ITER_LOOP, build_pos_list, utils::date_from_ordinal};
 use super::{get_hour, get_minute, get_second};
 use crate::icalendar::ICalendarFrequency;
-use jiff::{Zoned, civil, tz::TimeZone};
+use jiff::{ZonedDateTime, civil, tz::TimeZone};
 use std::collections::VecDeque;
 
 #[derive(Debug, Clone)]
@@ -18,9 +18,9 @@ pub(crate) struct RRuleIter {
     pub(crate) counter_date: DateTimeIter,
     pub(crate) ii: IterInfo,
     pub(crate) timeset: Vec<civil::Time>,
-    pub(crate) dt_start: Zoned,
+    pub(crate) dt_start: ZonedDateTime,
     pub(crate) tz: TimeZone,
-    pub(crate) buffer: VecDeque<Zoned>,
+    pub(crate) buffer: VecDeque<ZonedDateTime>,
     pub(crate) finished: bool,
     pub(crate) count: Option<u32>,
     pub(crate) limited: bool,
@@ -28,7 +28,7 @@ pub(crate) struct RRuleIter {
 }
 
 impl RRuleIter {
-    pub(crate) fn new(rrule: &RRule, dt_start: &Zoned, limited: bool) -> Self {
+    pub(crate) fn new(rrule: &RRule, dt_start: &ZonedDateTime, limited: bool) -> Self {
         let ii = IterInfo::new(rrule, dt_start);
 
         let hour = get_hour(dt_start);
@@ -54,11 +54,11 @@ impl RRuleIter {
     /// Attempts to add a date to the result. Returns `true` if we should
     /// terminate the iteration.
     fn try_add_datetime(
-        dt: Zoned,
+        dt: ZonedDateTime,
         rrule: &RRule,
         count: &mut Option<u32>,
-        buffer: &mut VecDeque<Zoned>,
-        dt_start: &Zoned,
+        buffer: &mut VecDeque<ZonedDateTime>,
+        dt_start: &ZonedDateTime,
     ) -> bool {
         if matches!(&rrule.until, Some(until) if &dt > until) {
             // We can break because `pos_list` is sorted and
@@ -192,7 +192,7 @@ impl RRuleIter {
 }
 
 impl Iterator for RRuleIter {
-    type Item = Zoned;
+    type Item = ZonedDateTime;
 
     fn next(&mut self) -> Option<Self::Item> {
         if !self.buffer.is_empty() {

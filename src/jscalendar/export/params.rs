@@ -17,7 +17,7 @@ use crate::{
     },
     jscontact::export::params::ParamValue,
 };
-use jiff::{Timestamp, Zoned, civil, tz::TimeZone};
+use jiff::{Timestamp, ZonedDateTime, civil, tz::TimeZone};
 use jmap_tools::{Key, Value};
 use std::str::FromStr;
 
@@ -292,7 +292,7 @@ impl ICalendarEntry {
      it (Section 3.2.19 of [RFC5545]).
     */
 
-    pub(super) fn with_date(mut self, dt: Zoned, is_date: bool) -> Self {
+    pub(super) fn with_date(mut self, dt: ZonedDateTime, is_date: bool) -> Self {
         if !is_date {
             return self.with_date_time(dt);
         }
@@ -312,7 +312,12 @@ impl ICalendarEntry {
     /// exist and `dt` is past the gap; the value keeps the written wall time,
     /// which RFC 5545, Section 3.3.5 resolves to the same instant. That keeps
     /// a recurrence set anchored at it on its wall time on the following days.
-    pub(super) fn with_local_date(self, dt: Zoned, local: civil::DateTime, is_date: bool) -> Self {
+    pub(super) fn with_local_date(
+        self,
+        dt: ZonedDateTime,
+        local: civil::DateTime,
+        is_date: bool,
+    ) -> Self {
         let in_gap = !is_date && dt.datetime() != local;
         let resolved = PartialDateTime::from_naive_timestamp(dt.to_naive_timestamp());
         let mut entry = self.with_date(dt, is_date);
@@ -326,7 +331,7 @@ impl ICalendarEntry {
         entry
     }
 
-    pub(super) fn with_dates(mut self, dts: Vec<Zoned>, is_date: bool) -> Self {
+    pub(super) fn with_dates(mut self, dts: Vec<ZonedDateTime>, is_date: bool) -> Self {
         if !is_date {
             return self.with_date_times(dts);
         }
@@ -343,7 +348,7 @@ impl ICalendarEntry {
         self
     }
 
-    pub(super) fn with_date_time(mut self, dt: Zoned) -> Self {
+    pub(super) fn with_date_time(mut self, dt: ZonedDateTime) -> Self {
         debug_assert!(self.values.is_empty());
 
         // A date-time value cannot have the PERIOD value type
@@ -369,7 +374,7 @@ impl ICalendarEntry {
         self
     }
 
-    pub(super) fn with_period(mut self, dt: Zoned, duration: ICalendarDuration) -> Self {
+    pub(super) fn with_period(mut self, dt: ZonedDateTime, duration: ICalendarDuration) -> Self {
         self = self.with_date_time(dt);
 
         if let Some(ICalendarValue::PartialDateTime(start)) = self.values.pop() {
@@ -388,7 +393,7 @@ impl ICalendarEntry {
         self
     }
 
-    pub(super) fn with_date_times(mut self, dts: Vec<Zoned>) -> Self {
+    pub(super) fn with_date_times(mut self, dts: Vec<ZonedDateTime>) -> Self {
         debug_assert!(self.values.is_empty());
 
         let tz_id = self.tz_id();
@@ -406,7 +411,7 @@ impl ICalendarEntry {
 
     fn insert_date(
         &mut self,
-        mut dt: Zoned,
+        mut dt: ZonedDateTime,
         has_tz_id: bool,
         add_tz_id: bool,
         entry_tz: Option<Tz>,
@@ -439,7 +444,7 @@ impl ICalendarEntry {
 }
 
 impl JSCalendarDateTime {
-    pub fn to_utc_date_time(&self) -> Option<Zoned> {
+    pub fn to_utc_date_time(&self) -> Option<ZonedDateTime> {
         Tz::UTC.from_timestamp(self.timestamp)
     }
 

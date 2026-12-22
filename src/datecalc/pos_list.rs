@@ -5,7 +5,7 @@
  */
 
 use super::utils::{add_time_to_date, date_from_ordinal, pymod};
-use jiff::{Zoned, civil, tz::TimeZone};
+use jiff::{ZonedDateTime, civil, tz::TimeZone};
 
 pub(crate) fn build_pos_list(
     by_set_pos: &[i32],
@@ -13,7 +13,7 @@ pub(crate) fn build_pos_list(
     timeset: &[civil::Time],
     year_ordinal: i64,
     tz: &TimeZone,
-) -> Vec<Zoned> {
+) -> Vec<ZonedDateTime> {
     let mut pos_list = vec![];
 
     if timeset.is_empty() {

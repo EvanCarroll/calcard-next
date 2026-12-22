@@ -32,10 +32,10 @@ use std::{
     str::FromStr,
 };
 
-type Zoned = jiff::Zoned;
+type ZonedDateTime = jiff::ZonedDateTime;
 type Delta = jiff::SignedDuration;
 
-fn fmt_dt(dt: &Zoned) -> String {
+fn fmt_dt(dt: &ZonedDateTime) -> String {
     format!(
         "{} {:+} {} [{}]",
         dt.timestamp().as_second(),

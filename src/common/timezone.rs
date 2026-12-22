@@ -7,7 +7,7 @@
 use super::DateTimeResult;
 use crate::common::PartialDateTime;
 use jiff::{
-    Timestamp, Zoned, civil,
+    Timestamp, ZonedDateTime, civil,
     tz::{Offset, TimeZone},
 };
 use std::{borrow::Cow, hash::Hash, str::FromStr};
@@ -33,7 +33,7 @@ pub trait TzTimestamp {
 }
 
 impl PartialDateTime {
-    pub fn to_date_time_with_tz(&self, tz: Tz) -> Option<Zoned> {
+    pub fn to_date_time_with_tz(&self, tz: Tz) -> Option<ZonedDateTime> {
         self.to_date_time()
             .and_then(|dt| dt.to_date_time_with_tz(tz))
     }
@@ -44,7 +44,7 @@ impl DateTimeResult {
         self.offset.map(Tz::from)
     }
 
-    pub fn to_date_time_with_tz(&self, tz: Tz) -> Option<Zoned> {
+    pub fn to_date_time_with_tz(&self, tz: Tz) -> Option<ZonedDateTime> {
         if let Some(offset) = self.offset {
             if offset.seconds() == 0 {
                 Tz::UTC.from_utc_datetime(self.date_time)
@@ -176,23 +176,26 @@ impl Tz {
     /// a night the clocks go from 02:00 to 03:00 is 03:30. Erratum 4271
     /// applies the same rule to recurrence instances. Returns `None` only when
     /// the time is out of range.
-    pub fn from_local_datetime(&self, dt: civil::DateTime) -> Option<Zoned> {
-        self.to_time_zone().to_ambiguous_zoned(dt).compatible().ok()
+    pub fn from_local_datetime(&self, dt: civil::DateTime) -> Option<ZonedDateTime> {
+        self.to_time_zone()
+            .to_ambiguous_zoned_datetime(dt)
+            .compatible()
+            .ok()
     }
 
     /// Converts a UTC wall-clock time to this time zone.
-    pub fn from_utc_datetime(&self, dt: civil::DateTime) -> Option<Zoned> {
+    pub fn from_utc_datetime(&self, dt: civil::DateTime) -> Option<ZonedDateTime> {
         TimeZone::UTC
             .to_timestamp(dt)
             .ok()
-            .map(|timestamp| timestamp.to_zoned(self.to_time_zone()))
+            .map(|timestamp| timestamp.to_zoned_datetime(self.to_time_zone()))
     }
 
     /// Converts a Unix timestamp (in seconds) to this time zone.
-    pub fn from_timestamp(&self, timestamp: i64) -> Option<Zoned> {
+    pub fn from_timestamp(&self, timestamp: i64) -> Option<ZonedDateTime> {
         Timestamp::from_second(timestamp)
             .ok()
-            .map(|timestamp| timestamp.to_zoned(self.to_time_zone()))
+            .map(|timestamp| timestamp.to_zoned_datetime(self.to_time_zone()))
     }
 
     /// Returns the UTC offset, in seconds, in effect at midnight UTC on `utc`.
@@ -309,28 +312,28 @@ impl Tz {
     }
 }
 
-/// Conversions between [`Zoned`] values and [`Tz`].
+/// Conversions between [`ZonedDateTime`] values and [`Tz`].
 pub trait ZonedTz {
     /// Returns the [`Tz`] of this date-time.
     fn tz(&self) -> Tz;
 
     /// Returns the same instant in another time zone.
-    fn with_tz(&self, tz: Tz) -> Zoned;
+    fn with_tz(&self, tz: Tz) -> ZonedDateTime;
 }
 
-impl ZonedTz for Zoned {
+impl ZonedTz for ZonedDateTime {
     #[inline]
     fn tz(&self) -> Tz {
         Tz::from(self.time_zone())
     }
 
     #[inline]
-    fn with_tz(&self, tz: Tz) -> Zoned {
+    fn with_tz(&self, tz: Tz) -> ZonedDateTime {
         self.with_time_zone(tz.to_time_zone())
     }
 }
 
-impl TzTimestamp for Zoned {
+impl TzTimestamp for ZonedDateTime {
     fn to_naive_timestamp(&self) -> i64 {
         self.timestamp().as_second() + i64::from(self.offset().seconds())
     }
