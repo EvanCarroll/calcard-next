@@ -1736,7 +1736,7 @@ impl ICalendar {
                 (
                     ICalendarProperty::PercentComplete,
                     Some(ICalendarValue::Integer(value)),
-                    ICalendarComponentType::VTodo,
+                    ICalendarComponentType::VTodo | ICalendarComponentType::Participant,
                 ) => {
                     state.entries.insert(
                         Key::Property(JSCalendarProperty::PercentComplete),
