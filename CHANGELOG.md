@@ -1,4 +1,4 @@
-calcard-next 4.0.0 (unreleased)
+calcard-next 4.0.0 (2026-12-22)
 ===============================
 - **Breaking:** updated [`jiff`](https://docs.rs/jiff) from 0.2 to 1.1. Its types are part of the public API, so callers must also use `jiff` 1.x, which renames `Zoned` to `ZonedDateTime` and `to_zoned` to `to_zoned_datetime`. `Tz` ids are unchanged. The bundled IANA time zone database is now 2026f (was 2026e).
 - **Breaking:** `ICalendar::into_jscalendar`, `into_jscalendar_with_opt` and `into_jscalendar_with_report` return a `Result` with `error::ConvertError`, as the conversions from JSCalendar and JSContact do. The new `ConvertError::MissingComponent` reports a calendar without components, or a `component_ids` index without a component. The parser never returns such a calendar, but one that was built or deserialized can be, and converting it panicked. `VCard::into_jscontact` has no input it cannot convert and still returns the contact.
