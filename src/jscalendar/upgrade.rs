@@ -18,8 +18,8 @@
 //! upgrading once.
 
 use super::{JSCalendar, JSCalendarId, JSCalendarProperty, JSCalendarType, JSCalendarValue};
+use crate::json::{Key, Map, Value};
 use ahash::AHashMap;
-use jmap_tools::{Key, Map, Value};
 
 type JSValue<'x, I, B> = Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;
 type JSMap<'x, I, B> = Map<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;

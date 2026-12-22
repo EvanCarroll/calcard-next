@@ -27,7 +27,7 @@
 //! checked.
 
 use crate::error::TypeError;
-use jmap_tools::{Element, JsonPointer, JsonPointerItem, Key, Map, Property, Value};
+use crate::json::{Element, JsonPointer, JsonPointerItem, Key, Map, Property, Value};
 use std::ops::ControlFlow;
 
 /// How the objects of a property are held.
@@ -648,7 +648,7 @@ fn expected<S: TypeSchema>(typed: &Typed<S::Type>) -> String {
 mod tests {
     use super::{Container, Target, target};
     use crate::jscontact::{JSContactProperty, JSContactType, validate::ContactSchema};
-    use jmap_tools::Key;
+    use crate::json::Key;
 
     type Schema = ContactSchema<String, String>;
 

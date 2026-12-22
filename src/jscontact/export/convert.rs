@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{JsonPointer, JsonPointerItem, Key, Map, Value};
 use crate::{
     common::{Data, IanaParse, IanaType, jstype, timezone::Tz},
     diagnostic::{Diagnostic, DiagnosticKind, Location},
@@ -25,7 +26,6 @@ use crate::{
         ValueType,
     },
 };
-use jmap_tools::{JsonPointer, JsonPointerItem, Key, Map, Value};
 use std::{collections::HashMap, str::FromStr};
 
 impl<'x, I, B> JSContact<'x, I, B>

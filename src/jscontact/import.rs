@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{JsonPointer, Key, Value};
 use crate::{
     common::{CalendarScale, IanaType},
     jscontact::{JSContactId, JSContactProperty, JSContactValue},
@@ -12,7 +13,6 @@ use crate::{
     },
 };
 use ahash::AHashMap;
-use jmap_tools::{JsonPointer, Key, Value};
 use std::collections::HashMap;
 
 pub mod convert;

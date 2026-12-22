@@ -231,7 +231,7 @@ impl<I: JSCalendarId, B: JSCalendarId> JSCalendar<'_, I, B> {
 mod tests {
     use super::*;
     use crate::jscalendar::JSCalendarValue;
-    use jmap_tools::{Element, Key};
+    use crate::json::{Element, Key};
     use std::str::FromStr;
 
     /// Values each parser of `JSCalendarValue::try_parse` reads.

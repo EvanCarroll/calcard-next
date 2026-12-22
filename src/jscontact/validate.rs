@@ -7,12 +7,12 @@
 //! The positions of typed JSContact objects (RFC 9553), for checking `@type`
 //! (Section 1.3.4).
 
+use crate::json::{JsonPointer, Key};
 use crate::{
     common::jstype::{self, Slot, TypeSchema, Typed},
     error::TypeError,
     jscontact::{JSContact, JSContactId, JSContactProperty, JSContactType, JSContactValue},
 };
-use jmap_tools::{JsonPointer, Key};
 use std::marker::PhantomData;
 
 pub(crate) struct ContactSchema<I, B>(PhantomData<(I, B)>);

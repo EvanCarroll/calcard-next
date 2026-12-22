@@ -230,7 +230,7 @@ impl<I: JSContactId, B: JSContactId> JSContact<'_, I, B> {
 mod tests {
     use super::*;
     use crate::jscontact::JSContactValue;
-    use jmap_tools::{Element, Key};
+    use crate::json::{Element, Key};
     use std::str::FromStr;
 
     /// Values each parser of `JSContactValue::try_parse` reads.

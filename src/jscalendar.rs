@@ -14,6 +14,7 @@ pub mod types;
 pub mod upgrade;
 pub(crate) mod validate;
 
+use crate::json::{JsonPointer, Key, Map, Value};
 use crate::{
     common::{CalendarScale, IanaString, LinkRelation},
     icalendar::{
@@ -21,7 +22,6 @@ use crate::{
         ICalendarMonth, ICalendarSkip, ICalendarWeekday,
     },
 };
-use jmap_tools::{JsonPointer, Key, Map, Value};
 use serde::Serialize;
 use std::{borrow::Cow, fmt::Debug, fmt::Display, hash::Hash, str::FromStr};
 

@@ -5,7 +5,7 @@
  */
 
 use crate::common::CalendarScale;
-use jmap_tools::{JsonPointer, Value};
+use crate::json::{JsonPointer, Value};
 use serde::Serialize;
 use std::{
     borrow::Cow,
@@ -410,7 +410,7 @@ impl<I: JSContactId, B: JSContactId> From<I> for JSContactValue<I, B> {
 
 impl<'x, I: JSContactId, B: JSContactId> Default for JSContact<'x, I, B> {
     fn default() -> Self {
-        Self(Value::Object(jmap_tools::Map::new()))
+        Self(Value::Object(crate::json::Map::new()))
     }
 }
 

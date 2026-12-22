@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{JsonPointerItem, Key, Map, Value};
 use crate::{
     common::{CalendarScale, IanaParse, IanaType, PartialDateTime, parser::Integer},
     icalendar::Uri,
@@ -16,7 +17,6 @@ use crate::{
         VCardValueType, ValueType,
     },
 };
-use jmap_tools::{JsonPointerItem, Key, Map, Value};
 use std::{borrow::Cow, iter::Peekable, vec::IntoIter};
 
 pub(super) fn build_path<'x, I, B>(

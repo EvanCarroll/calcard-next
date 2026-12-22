@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{JsonPointer, JsonPointerItem, Key, Map, Property, Value};
 use crate::{
     common::{
         Data, IanaString, IanaType,
@@ -23,7 +24,6 @@ use crate::{
     },
 };
 use ahash::AHashMap;
-use jmap_tools::{JsonPointer, JsonPointerItem, Key, Map, Property, Value};
 use std::{borrow::Cow, collections::hash_map::Entry, str::FromStr};
 
 /// A recurrence id key and its PatchObject.

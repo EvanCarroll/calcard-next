@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{Key, Map, Property, Value};
 use crate::{
     common::{IanaString, IanaType, jsprop::with_object},
     jscontact::{
@@ -18,7 +19,6 @@ use crate::{
     },
 };
 use ahash::AHashMap;
-use jmap_tools::{Key, Map, Property, Value};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet, hash_map::Entry},

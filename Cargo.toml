@@ -14,7 +14,6 @@ exclude = [".github/", "tests/"]
 resolver = "2"
 
 [dependencies]
-jmap-tools = { version = "0.1.8", optional = true }
 ahash = "0.8.17"
 encodify = "1.0.3"
 encoding_rs = { version = "0.8.44", optional = true }
@@ -30,7 +29,7 @@ thiserror = "2.0.21"
 default = ["jmap", "legacy-charsets"]
 rkyv = ["dep:rkyv"]
 serde = ["dep:serde", "jiff/serde"]
-jmap = ["jmap-tools", "uuid", "serde", "serde_json"]
+jmap = ["uuid", "serde", "serde_json"]
 wasm = ["jiff/js"]
 # Decode text in non-UTF-8 character sets declared by the `CHARSET` parameter
 # of vCard 2.1 and vCalendar 1.0 data (enabled by default). Without it, such
@@ -42,7 +41,6 @@ legacy-charsets = ["dep:encoding_rs"]
 serde = { version = "1.0.230", features = ["derive"] }
 rkyv = { version = "0.8.18" }
 serde_json = "1.0.157"
-jmap-tools = "0.1.8"
 
 [lib]
 doctest = false

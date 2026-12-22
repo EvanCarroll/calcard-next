@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{JsonPointer, Key, Map, Property, Value};
 use crate::{
     diagnostic::{Diagnostic, DiagnosticKind, Location},
     jscontact::{
@@ -15,7 +16,6 @@ use crate::{
         VCardValue, VCardValueType,
     },
 };
-use jmap_tools::{JsonPointer, Key, Map, Property, Value};
 
 impl VCard {
     pub fn into_jscontact<I, B>(self) -> JSContact<'static, I, B>

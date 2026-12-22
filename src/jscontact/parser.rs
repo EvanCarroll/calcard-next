@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{Element, JsonPointer, JsonPointerItem, Key, Value};
 use crate::{
     common::{CalendarScale, IanaParse, IdReference},
     error::ParseError,
@@ -13,7 +14,6 @@ use crate::{
         JSContactType, JSContactValue,
     },
 };
-use jmap_tools::{Element, JsonPointer, JsonPointerItem, Key, Value};
 use std::{borrow::Cow, str::FromStr};
 
 impl<'x, I, B> JSContact<'x, I, B>
@@ -108,7 +108,7 @@ where
     }
 }
 
-impl<I: JSContactId> jmap_tools::Property for JSContactProperty<I> {
+impl<I: JSContactId> crate::json::Property for JSContactProperty<I> {
     fn try_parse(key: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
         match key {
             Some(Key::Property(key)) => match key.patch_or_prop() {

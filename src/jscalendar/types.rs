@@ -5,7 +5,7 @@
  */
 
 use crate::jscalendar::*;
-use jmap_tools::{JsonPointer, JsonPointerItem, Key};
+use crate::json::{JsonPointer, JsonPointerItem, Key};
 use std::str::FromStr;
 
 impl<I: JSCalendarId> FromStr for JSCalendarProperty<I> {

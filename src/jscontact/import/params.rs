@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{Key, Map, Value};
 use crate::{
     common::IanaType,
     jscontact::{
@@ -13,7 +14,6 @@ use crate::{
     },
     vcard::{VCardLevel, VCardPhonetic, VCardProperty, VCardType},
 };
-use jmap_tools::{Key, Map, Value};
 
 impl ExtractedParams {
     pub(super) fn prop_id(&mut self) -> Option<String> {

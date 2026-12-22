@@ -5,6 +5,7 @@
  */
 
 use crate::common::jsprop::with_object;
+use crate::json::{Key, Map, Value};
 use crate::{
     common::{Data, IanaString, IanaType},
     icalendar::{
@@ -20,7 +21,6 @@ use crate::{
     },
 };
 use ahash::AHashMap;
-use jmap_tools::{Key, Map, Value};
 
 pub(super) trait ExtractParams {
     fn extract_params(

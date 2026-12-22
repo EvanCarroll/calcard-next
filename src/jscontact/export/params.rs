@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{Element, JsonPointer, Key, Property, Value};
 use crate::{
     common::{IanaParse, IanaType},
     jscontact::{
@@ -15,7 +16,6 @@ use crate::{
         VCardValueType, ValueType,
     },
 };
-use jmap_tools::{Element, JsonPointer, Key, Property, Value};
 use std::borrow::Cow;
 
 impl<'x, I, B> State<'x, I, B>

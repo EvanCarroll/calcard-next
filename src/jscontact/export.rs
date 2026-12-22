@@ -4,11 +4,11 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{Key, Value};
 use crate::{
     jscontact::{JSContactId, JSContactProperty, JSContactValue},
     vcard::VCard,
 };
-use jmap_tools::{Key, Value};
 
 pub mod convert;
 pub mod entry;

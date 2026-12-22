@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{JsonPointer, Key, Map, Value};
 use crate::{
     common::{IanaString, IanaType, writer::write_jscomps},
     jscontact::{
@@ -15,7 +16,6 @@ use crate::{
         VCardEntry, VCardGramGender, VCardKind, VCardParameterName, VCardValue, VCardValueType,
     },
 };
-use jmap_tools::{JsonPointer, Key, Map, Value};
 use std::borrow::Cow;
 
 #[allow(clippy::wrong_self_convention)]

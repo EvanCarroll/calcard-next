@@ -4,13 +4,13 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{Key, Map, Value};
 use crate::{
     common::timezone::Tz,
     icalendar::ICalendarComponentType,
     jscalendar::{JSCalendarId, JSCalendarProperty, JSCalendarValue},
 };
 use jiff::ZonedDateTime;
-use jmap_tools::{Key, Map, Value};
 
 pub mod convert;
 pub mod params;

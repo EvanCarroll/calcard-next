@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{Element, JsonPointer, JsonPointerItem, Key, Value};
 use crate::{
     common::{CalendarScale, IanaParse, IanaString, IdReference, LinkRelation, parse_rfc3339},
     error::ParseError,
@@ -19,7 +20,6 @@ use crate::{
         JSCalendarScheduleAgent, JSCalendarType, JSCalendarValue, JSCalendarVirtualLocationFeature,
     },
 };
-use jmap_tools::{Element, JsonPointer, JsonPointerItem, Key, Value};
 use std::{borrow::Cow, str::FromStr};
 
 impl<'x, I: JSCalendarId, B: JSCalendarId> JSCalendar<'x, I, B> {
@@ -170,7 +170,7 @@ impl<I: JSCalendarId, B: JSCalendarId> Element for JSCalendarValue<I, B> {
     }
 }
 
-impl<I: JSCalendarId> jmap_tools::Property for JSCalendarProperty<I> {
+impl<I: JSCalendarId> crate::json::Property for JSCalendarProperty<I> {
     fn try_parse(key: Option<&Key<'_, Self>>, value: &str) -> Option<Self> {
         match key {
             Some(Key::Property(key)) => match key.patch_or_prop() {

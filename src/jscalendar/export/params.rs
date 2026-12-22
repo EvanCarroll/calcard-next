@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{Key, Value};
 use crate::{
     common::{
         IanaParse, LinkRelation, PartialDateTime,
@@ -18,7 +19,6 @@ use crate::{
     jscontact::export::params::ParamValue,
 };
 use jiff::{Timestamp, ZonedDateTime, civil, tz::TimeZone};
-use jmap_tools::{Key, Value};
 use std::str::FromStr;
 
 impl ICalendarEntry {

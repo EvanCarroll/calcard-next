@@ -1,3 +1,8 @@
+calcard-next 5.0.0 (unreleased)
+===============================
+- **Breaking:** the JSON types that JSCalendar and JSContact data is held in (`Value`, `Key`, `Map`, `Property`, `Element`, `JsonPointer` and others) are now part of this crate, in the new `json` module, instead of coming from the `jmap-tools` crate, which is no longer a dependency. The module is based on `jmap-tools` 0.1.8 and has the same names, so replace `jmap_tools::` with `calcard_next::json::`. `json::Number` and `json::Index`, which `jmap-tools` did not export, are public too.
+- Fix: converting a `json::Value` with a NaN or infinite number to `serde_json::Value`, or formatting it with `Display`, gives `null`, as serializing it does. Before, it panicked.
+
 calcard-next 4.0.0 (2026-12-22)
 ===============================
 - **Breaking:** updated [`jiff`](https://docs.rs/jiff) from 0.2 to 1.1. Its types are part of the public API, so callers must also use `jiff` 1.x, which renames `Zoned` to `ZonedDateTime` and `to_zoned` to `to_zoned_datetime`. `Tz` ids are unchanged. The bundled IANA time zone database is now 2026f (was 2026e).

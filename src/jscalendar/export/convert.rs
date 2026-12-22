@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{JsonPointer, Key, Map, Value};
 use crate::{
     common::jstype,
     common::{
@@ -23,7 +24,6 @@ use crate::{
 };
 use ahash::AHashSet;
 use jiff::SignedDuration;
-use jmap_tools::{JsonPointer, Key, Map, Value};
 
 type JSMap<'x, I, B> = Map<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;
 use std::str::FromStr;

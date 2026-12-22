@@ -38,6 +38,8 @@ pub mod icalendar;
 pub mod jscalendar;
 #[cfg(feature = "jmap")]
 pub mod jscontact;
+#[cfg(feature = "jmap")]
+pub mod json;
 pub mod vcard;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

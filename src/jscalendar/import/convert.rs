@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{JsonPointer, Key, Map, Value};
 use crate::{
     common::{
         DateTimeResult,
@@ -19,7 +20,6 @@ use crate::{
     },
 };
 use jiff::ZonedDateTime;
-use jmap_tools::{JsonPointer, Key, Map, Value};
 
 impl ICalendar {
     /// Converts to JSCalendar.

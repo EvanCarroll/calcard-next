@@ -9,11 +9,11 @@
 
 #![cfg(feature = "jmap")]
 
+use calcard_next::json::{JsonPointerItem, Key, Value};
 use calcard_next::{
     jscontact::{JSContact, JSContactPhoneticSystem, JSContactProperty, JSContactValue},
     vcard::VCard,
 };
-use jmap_tools::{JsonPointerItem, Key, Value};
 
 type Prop = JSContactProperty<String>;
 type Val = JSContactValue<String, String>;
@@ -21,7 +21,7 @@ type Val = JSContactValue<String, String>;
 /// The `localizations` of a Card.
 fn localizations<'a>(
     contact: &'a JSContact<'_, String, String>,
-) -> &'a jmap_tools::Map<'a, Prop, Val> {
+) -> &'a calcard_next::json::Map<'a, Prop, Val> {
     let Value::Object(card) = &contact.0 else {
         panic!("not an object")
     };

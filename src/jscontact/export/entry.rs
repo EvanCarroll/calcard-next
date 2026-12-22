@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{Key, Value};
 use crate::{
     common::{
         CalendarScale, IanaParse,
@@ -15,7 +16,6 @@ use crate::{
         VCardPhonetic, VCardProperty, VCardType, VCardValueType,
     },
 };
-use jmap_tools::{Key, Value};
 
 impl VCardEntry {
     pub(super) fn import_converted_properties<I, B>(

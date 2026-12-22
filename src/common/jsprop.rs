@@ -7,7 +7,9 @@
 //! Applying JSPROP values to the JSContact object (RFC 9555, Section 3.2.1) or
 //! JSCalendar object (draft-ietf-calext-jscalendar-icalendar) they came from.
 
-use jmap_tools::{Element, JsonPointer, JsonPointerHandler, JsonPointerItem, Map, Property, Value};
+use crate::json::{
+    Element, JsonPointer, JsonPointerHandler, JsonPointerItem, Map, Property, Value,
+};
 
 /// Runs `f` on the object in `value`. A value that is not an object is
 /// replaced with an empty one first.
@@ -57,7 +59,7 @@ pub(crate) fn apply_jsprop<'x, P: Property, E: Element>(
 mod tests {
     use super::apply_jsprop;
     use crate::jscontact::{JSContactProperty, JSContactValue};
-    use jmap_tools::{JsonPointer, Value};
+    use crate::json::{JsonPointer, Value};
 
     type JsValue<'x> = Value<'x, JSContactProperty<String>, JSContactValue<String, String>>;
 

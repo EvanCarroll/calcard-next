@@ -19,6 +19,7 @@ use super::{
     export::convert::{is_date_only, recurrence_rule},
     patch,
 };
+use crate::json::{Key, Map, Value};
 use crate::{
     common::timezone::{Tz, TzTimestamp},
     datecalc::rrule::RRule,
@@ -30,7 +31,6 @@ use crate::{
 };
 use ahash::{AHashMap, AHashSet};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil};
-use jmap_tools::{Key, Map, Value};
 use std::{borrow::Cow, str::FromStr};
 
 type JSMap<'x, I, B> = Map<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;

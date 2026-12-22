@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{JsonPointer, Key, Value};
 use ahash::AHashMap;
 use jiff::ZonedDateTime;
-use jmap_tools::{JsonPointer, Key, Value};
 
 use crate::{
     common::timezone::Tz,

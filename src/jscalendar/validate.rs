@@ -7,12 +7,12 @@
 //! The positions of typed JSCalendar objects (draft-ietf-calext-jscalendarbis),
 //! for checking `@type` (Section 1.4.3).
 
+use crate::json::{JsonPointer, Key};
 use crate::{
     common::jstype::{self, Slot, TypeSchema, Typed},
     error::TypeError,
     jscalendar::{JSCalendar, JSCalendarId, JSCalendarProperty, JSCalendarType, JSCalendarValue},
 };
-use jmap_tools::{JsonPointer, Key};
 use std::marker::PhantomData;
 
 pub(crate) struct CalendarSchema<I, B>(PhantomData<(I, B)>);

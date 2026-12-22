@@ -4,13 +4,13 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::json::{JsonPointer, JsonPointerItem, Key, Map, Value};
 use crate::{
     Parser,
     common::{CalendarScale, IanaParse, IanaType, PartialDateTime, parser::Integer},
     icalendar::*,
     jscalendar::{JSCalendarId, JSCalendarProperty, JSCalendarValue, export::ConvertedComponent},
 };
-use jmap_tools::{JsonPointer, JsonPointerItem, Key, Map, Value};
 
 impl<I: JSCalendarId, B: JSCalendarId> ConvertedComponent<'_, I, B> {
     pub(super) fn apply_conversions(

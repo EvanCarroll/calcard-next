@@ -235,4 +235,6 @@ at your option.
 
 Copyright (C) 2026, Evan Carroll (`calcard-next` modifications)
 
-Copyright (C) 2020, Stalwart Labs LLC (original `calcard` code)
+Copyright (C) 2020, Stalwart Labs LLC (original `calcard` and `jmap-tools` code)
+
+Copyright (C) 2021, Pascal Seitz (`serde_json_borrow` code in the `json` module)

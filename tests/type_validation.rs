@@ -190,7 +190,8 @@ fn into_vcard_validates_a_card_built_without_parse() {
     let json =
         card(json!({ "emails": { "e1": { "@type": "Phone", "address": "a@example.com" } } }))
             .to_string();
-    let contact = JSContact::<String, String>(jmap_tools::Value::parse_json(&json).unwrap());
+    let contact =
+        JSContact::<String, String>(calcard_next::json::Value::parse_json(&json).unwrap());
     assert_eq!(
         contact.into_vcard().unwrap_err(),
         ConvertError::Type(mismatch("emails/e1", "EmailAddress", "\"Phone\""))
@@ -301,7 +302,8 @@ fn expand_reports_type_errors() {
     let mut entry = event(json!({}));
     entry.as_object_mut().unwrap().remove("@type");
     let json = json!({ "@type": "Group", "entries": [entry] }).to_string();
-    let calendar = JSCalendar::<String, String>(jmap_tools::Value::parse_json(&json).unwrap());
+    let calendar =
+        JSCalendar::<String, String>(calcard_next::json::Value::parse_json(&json).unwrap());
 
     let start = "2026-01-01T00:00:00Z".parse().unwrap();
     let end = "2026-02-01T00:00:00Z".parse().unwrap();

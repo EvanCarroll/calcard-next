@@ -17,7 +17,7 @@ use super::{
     upgrade::V1_RECURRENCE_RULES,
 };
 use crate::error::PatchError;
-use jmap_tools::{JsonPointer, JsonPointerItem, Key, Map, Value};
+use crate::json::{JsonPointer, JsonPointerItem, Key, Map, Value};
 
 type JSValue<'x, I, B> = Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;
 type JSMap<'x, I, B> = Map<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;
@@ -418,7 +418,7 @@ mod tests {
     use crate::jscalendar::{JSCalendarProperty, JSCalendarValue};
 
     fn object(json: &str) -> JSMap<'static, String, String> {
-        jmap_tools::Value::<JSCalendarProperty<String>, JSCalendarValue<String, String>>::parse_json(json)
+        crate::json::Value::<JSCalendarProperty<String>, JSCalendarValue<String, String>>::parse_json(json)
             .expect("parses")
             .into_owned()
             .into_object()

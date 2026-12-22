@@ -30,7 +30,7 @@
 
 use super::jstype::{self, JsValue, Tag, TypeSchema, Typed, Visitor};
 use crate::diagnostic::{Diagnostic, DiagnosticKind, Location};
-use jmap_tools::{Element, Key, Property, Value};
+use crate::json::{Element, Key, Property, Value};
 use std::ops::ControlFlow;
 
 /// A scalar value.
