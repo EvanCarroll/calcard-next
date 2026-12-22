@@ -10,7 +10,7 @@ homepage = "https://github.com/EvanCarroll/calcard-next"
 keywords = ["icalendar", "vcard", "jscalendar", "jscontact", "parser"]
 categories = ["date-and-time", "email", "parser-implementations"]
 readme = "README.md"
-exclude = [".github/", "tests/"]
+exclude = [".github/", "tests/", "benches/"]
 resolver = "2"
 
 [dependencies]
@@ -43,6 +43,7 @@ legacy-charsets = ["dep:encoding_rs"]
 serde = { version = "1.0.230", features = ["derive"] }
 rkyv = { version = "0.8.18" }
 serde_json = "1.0.157"
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 
 [lib]
 doctest = false
@@ -50,3 +51,8 @@ doctest = false
 [[test]]
 name = "golden"
 required-features = ["js"]
+
+# Reads the corpus in `tests/resources`, so it runs from a checkout only.
+[[bench]]
+name = "corpus"
+harness = false
