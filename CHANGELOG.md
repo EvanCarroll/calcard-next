@@ -6,6 +6,7 @@ calcard-next 4.0.0 (unreleased)
 - Fix: the library has no `unwrap`, `expect`, `panic!`, `unreachable!` or assertion left outside its tests, and Clippy rejects new `unwrap`, `expect` and panicking macros.
 - Fix: a JSCalendar participant without a `calendarAddress`, and without properties that need a PARTICIPANT component, is kept on conversion to iCalendar, as `JSPROP;JSPTR=participants/<id>`. Before, it was lost (and panicked in debug builds).
 - Fix: writing an `ICalendar` or `ArchivedICalendar` without components, or with a `component_ids` index without a component, no longer panics; nothing is written for it.
+- Fix: writing an `ICalendar` or `ArchivedICalendar` in which a component lists itself, or a component it is in, in `component_ids` now returns; it never ended. Such a component is not written again below itself. The parser never returns such a calendar.
 - Fix: `ICalendar::copy_timezones` no longer panics on a calendar without components, or whose topmost component is empty.
 - Fix: `Tz::from_id` returns `None` for any id that is not a time zone, instead of panicking in debug builds. `Tz::as_id` of a `Tz::Fixed` of a day or more, which the library never builds, is `u16::MAX`, for which `from_id` returns `None`. One of -24:00 had the id of `Tz::Floating`. No other id changes.
 - Updated the other dependencies to their latest versions. `ahash` 0.8.17 uses `getrandom` 0.4 and enables its `wasm_js` backend itself, so `wasm32-unknown-unknown` builds no longer have to depend on `getrandom` 0.3 to enable it.

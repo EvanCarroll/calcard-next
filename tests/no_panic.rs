@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
-//! Data that made the library panic, or that a debug assertion rejected, is
-//! converted or reported as an error.
+//! Data that made the library panic or never return, or that a debug
+//! assertion rejected, is converted or reported as an error.
 
 #![cfg(feature = "jmap")]
 
@@ -85,6 +85,52 @@ fn a_missing_component() {
             error.to_string(),
             format!("the calendar has no component {id}")
         );
+    }
+}
+
+/// Calendars whose components contain themselves: each is written once, and
+/// the conversion returns.
+fn loops() -> Vec<(ICalendar, &'static str)> {
+    use ICalendarComponentType::{VAlarm, VCalendar, VEvent};
+
+    vec![
+        (
+            calendar(vec![component(VCalendar, vec![0])]),
+            "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
+        ),
+        (
+            calendar(vec![
+                component(VCalendar, vec![1, 1]),
+                component(VEvent, vec![2]),
+                component(VAlarm, vec![0, 1, 2]),
+            ]),
+            "BEGIN:VCALENDAR\r\n\
+             BEGIN:VEVENT\r\nBEGIN:VALARM\r\nEND:VALARM\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nBEGIN:VALARM\r\nEND:VALARM\r\nEND:VEVENT\r\n\
+             END:VCALENDAR\r\n",
+        ),
+    ]
+}
+
+#[test]
+fn a_component_that_contains_itself() {
+    for (ical, written) in loops() {
+        assert_eq!(ical.to_string(), written);
+        let _ = ical.clone().into_jscalendar::<String, String>();
+        let _ = ical.into_jscalendar_with_report::<String, String>(ConversionOptions::default());
+    }
+}
+
+#[cfg(feature = "rkyv")]
+#[test]
+fn an_archived_component_that_contains_itself() {
+    use calcard_next::icalendar::ArchivedICalendar;
+
+    for (ical, written) in loops() {
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&ical).expect("archives");
+        let archived =
+            rkyv::access::<ArchivedICalendar, rkyv::rancor::Error>(&bytes).expect("accesses");
+        assert_eq!(archived.to_string(), written);
     }
 }
 

@@ -5,8 +5,8 @@
  */
 
 use super::{
-    ICalendar, ICalendarDay, ICalendarDuration, ICalendarEntry, ICalendarPeriod,
-    ICalendarRecurrenceRule, ICalendarValueType,
+    ICalendar, ICalendarComponent, ICalendarDay, ICalendarDuration, ICalendarEntry,
+    ICalendarPeriod, ICalendarRecurrenceRule, ICalendarValueType,
 };
 use crate::{
     common::{
@@ -25,17 +25,27 @@ use std::{
 
 impl ICalendar {
     /// Writes the calendar, starting at its first component. Nothing is
-    /// written for an index in `component_ids` that has no component, or for
-    /// a calendar without components.
+    /// written for an index in `component_ids` that has no component, for a
+    /// component listed below itself, or for a calendar without components.
     pub fn write_to(&self, out: &mut impl Write) -> std::fmt::Result {
         let mut component_iter: Iter<'_, u32> = [0].iter();
-        let mut component_stack = Vec::with_capacity(4);
+        // The components being written, from the topmost one, each with the
+        // rest of its parent's children.
+        let mut component_stack: Vec<(&ICalendarComponent, Iter<'_, u32>)> = Vec::with_capacity(4);
 
         loop {
             if let Some(component_id) = component_iter.next() {
                 let Some(component) = self.components.get(*component_id as usize) else {
                     continue;
                 };
+                // A component that contains itself would never end. The stack
+                // is as deep as the components are nested, which is shallow.
+                if component_stack
+                    .iter()
+                    .any(|(ancestor, _)| std::ptr::eq(*ancestor, component))
+                {
+                    continue;
+                }
                 write_boundary(out, "BEGIN:", component.component_type.as_str())?;
 
                 for entry in &component.entries {
