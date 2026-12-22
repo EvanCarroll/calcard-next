@@ -22,7 +22,8 @@ fn calendar(components: &str) -> String {
 fn overrides(ical: &str) -> serde_json::Value {
     let js = ICalendar::parse(ical)
         .expect("parses")
-        .into_jscalendar::<String, String>();
+        .into_jscalendar::<String, String>()
+        .unwrap();
     let json: serde_json::Value = serde_json::from_str(&js.to_string_pretty()).expect("JSON");
     json["entries"][0]["recurrenceOverrides"].clone()
 }
@@ -160,6 +161,7 @@ fn an_override_in_another_time_zone() {
     let back = ICalendar::parse(ical)
         .expect("parses")
         .into_jscalendar::<String, String>()
+        .unwrap()
         .into_icalendar()
         .expect("converts")
         .to_string();
@@ -201,6 +203,7 @@ fn an_invalid_patch_is_kept_verbatim() {
         &ICalendar::parse(ics)
             .expect("parses")
             .into_jscalendar::<String, String>()
+            .unwrap()
             .to_string_pretty(),
     )
     .expect("JSON");

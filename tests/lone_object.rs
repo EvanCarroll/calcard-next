@@ -72,9 +72,8 @@ fn a_lone_event_round_trips() {
     );
     let back = ICalendar::parse(ical.to_string())
         .expect("parses")
-        .into_jscalendar_with_opt::<String, String>(
-            ConversionOptions::default().return_first(true),
-        );
+        .into_jscalendar_with_opt::<String, String>(ConversionOptions::default().return_first(true))
+        .unwrap();
     let json: Value = serde_json::from_str(&back.to_string_pretty()).expect("JSON");
     assert_eq!(json["@type"], "Event");
     assert_eq!(json["uid"], "e");

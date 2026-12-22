@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use crate::common::jsprop::with_object;
 use crate::{
     common::{Data, IanaString, IanaType},
     icalendar::{
@@ -119,11 +120,13 @@ impl<I: JSCalendarId, B: JSCalendarId> ExtractParams
                 }
                 ICalendarParameterName::Member => {
                     if let Some(text) = param.value.into_text() {
-                        self.entry(Key::Property(JSCalendarProperty::MemberOf))
-                            .or_insert_with(Value::new_object)
-                            .as_object_mut()
-                            .unwrap()
-                            .insert(Key::from(text), Value::Bool(true));
+                        with_object(
+                            self.entry(Key::Property(JSCalendarProperty::MemberOf))
+                                .or_insert_with(Value::new_object),
+                            |object| {
+                                object.insert(Key::from(text), Value::Bool(true));
+                            },
+                        );
                     }
                 }
                 ICalendarParameterName::Partstat => {
@@ -181,11 +184,13 @@ impl<I: JSCalendarId, B: JSCalendarId> ExtractParams
                         ICalendarParameterValue::Text(value) => Key::Owned(value),
                         _ => continue,
                     };
-                    self.entry(Key::Property(JSCalendarProperty::Roles))
-                        .or_insert_with(Value::new_object)
-                        .as_object_mut()
-                        .unwrap()
-                        .insert(role, Value::Bool(true));
+                    with_object(
+                        self.entry(Key::Property(JSCalendarProperty::Roles))
+                            .or_insert_with(Value::new_object),
+                        |object| {
+                            object.insert(role, Value::Bool(true));
+                        },
+                    );
                 }
                 ICalendarParameterName::SentBy => {
                     if let Some(text) = param.value.into_text() {
@@ -288,11 +293,13 @@ impl<I: JSCalendarId, B: JSCalendarId> ExtractParams
                         ICalendarParameterValue::Text(value) => Key::Owned(value),
                         _ => continue,
                     };
-                    self.entry(Key::Property(JSCalendarProperty::Features))
-                        .or_insert_with(Value::new_object)
-                        .as_object_mut()
-                        .unwrap()
-                        .insert(feature, Value::Bool(true));
+                    with_object(
+                        self.entry(Key::Property(JSCalendarProperty::Features))
+                            .or_insert_with(Value::new_object),
+                        |object| {
+                            object.insert(feature, Value::Bool(true));
+                        },
+                    );
                 }
                 ICalendarParameterName::Language => {
                     if let Some(text) = param.value.into_text() {
@@ -315,11 +322,13 @@ impl<I: JSCalendarId, B: JSCalendarId> ExtractParams
                             continue;
                         }
                     };
-                    self.entry(Key::Property(JSCalendarProperty::Display))
-                        .or_insert_with(Value::new_object)
-                        .as_object_mut()
-                        .unwrap()
-                        .insert(display, Value::Bool(true));
+                    with_object(
+                        self.entry(Key::Property(JSCalendarProperty::Display))
+                            .or_insert_with(Value::new_object),
+                        |object| {
+                            object.insert(display, Value::Bool(true));
+                        },
+                    );
                 }
                 ICalendarParameterName::Jsid => {
                     jsid = param.value.into_text().map(|v| v.into_owned());
@@ -356,10 +365,9 @@ impl<I: JSCalendarId, B: JSCalendarId> ICalendarParams<I, B> {
             let mut obj = Map::from(Vec::with_capacity(self.0.len()));
 
             for (param, value) in self.0 {
-                let value = if value.len() > 1 {
-                    Value::Array(value)
-                } else {
-                    value.into_iter().next().unwrap()
+                let value = match <[_; 1]>::try_from(value) {
+                    Ok([value]) => value,
+                    Err(values) => Value::Array(values),
                 };
                 obj.insert_unchecked(Key::Owned(param.into_string().to_ascii_lowercase()), value);
             }

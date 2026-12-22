@@ -26,14 +26,16 @@ struct Params {
 
 impl Parser<'_> {
     pub fn icalendar(&mut self, component_type: ICalendarComponentType) -> Entry {
-        let mut ical_stack: Vec<usize> = Vec::new();
-        let mut ical_components = vec![ICalendarComponent {
-            component_type,
-            ..Default::default()
-        }];
+        // The components in the order they begin. A component is put in its
+        // place when it ends; until then, `ical` or `ical_stack` holds it.
+        let mut ical_components = vec![ICalendarComponent::default()];
+        let mut ical_stack: Vec<(usize, ICalendarComponent)> = Vec::new();
         let mut next_component_id: u32 = 1;
         let mut ical_idx = 0;
-        let mut ical = ical_components.last_mut().unwrap();
+        let mut ical = ICalendarComponent {
+            component_type,
+            ..Default::default()
+        };
         let mut terminated = false;
 
         loop {
@@ -90,19 +92,22 @@ impl Parser<'_> {
                                 .unwrap_or_else(|| {
                                     ICalendarComponentType::Other(token.into_string())
                                 });
-                            ical_stack.push(ical_idx);
                             ical.component_ids.push(next_component_id);
-                            ical_components.push(ICalendarComponent {
-                                component_type,
-                                ..Default::default()
-                            });
+                            let parent = std::mem::replace(
+                                &mut ical,
+                                ICalendarComponent {
+                                    component_type,
+                                    ..Default::default()
+                                },
+                            );
+                            ical_stack.push((ical_idx, parent));
+                            ical_components.push(ICalendarComponent::default());
                             ical_idx = next_component_id as usize;
                             if let Some(id) = next_component_id.checked_add(1) {
                                 next_component_id = id;
                             } else {
                                 return Entry::TooManyComponents;
                             }
-                            ical = ical_components.last_mut().unwrap();
                             continue;
                         }
                     }
@@ -129,9 +134,12 @@ impl Parser<'_> {
                                     let end = format!("END:{}", component_type.as_str());
                                     self.note(line_start, &end, DiagnosticKind::Repaired);
                                 }
-                                if let Some(parent_ical_idx) = ical_stack.pop() {
-                                    ical_idx = parent_ical_idx;
-                                    ical = ical_components.get_mut(ical_idx).unwrap();
+                                if let Some((parent_idx, parent)) = ical_stack.pop() {
+                                    let ended = std::mem::replace(&mut ical, parent);
+                                    if let Some(place) = ical_components.get_mut(ical_idx) {
+                                        *place = ended;
+                                    }
+                                    ical_idx = parent_idx;
                                     continue;
                                 } else {
                                     terminated = true;
@@ -365,7 +373,10 @@ impl Parser<'_> {
                                             ICalendarValue::Text(token.into_string())
                                         }
                                     }
-                                    ICalendarValueType::Recur => unreachable!(),
+                                    // Parsed above, by `rrule`.
+                                    ICalendarValueType::Recur => {
+                                        ICalendarValue::Text(token.into_string())
+                                    }
                                 };
 
                                 entry.values.push(value);
@@ -459,26 +470,25 @@ impl Parser<'_> {
             }
         }
 
-        if terminated {
-            Entry::ICalendar(ICalendar {
-                components: ical_components,
-            })
-        } else if !self.strict {
-            // Each component still open at the end of the input, innermost
-            // first, is taken to end there.
-            let open = std::iter::once(ical_idx)
-                .chain(ical_stack.iter().rev().copied())
-                .map(|idx| ical_components[idx].component_type.as_str().to_string())
-                .collect::<Vec<_>>();
-            for component in open {
-                self.note(self.input.len(), &component, DiagnosticKind::Repaired);
-            }
-            Entry::ICalendar(ICalendar {
-                components: ical_components,
-            })
-        } else {
-            Entry::UnterminatedComponent(ical.component_type.as_str().to_string().into())
+        if !terminated && self.strict {
+            return Entry::UnterminatedComponent(ical.component_type.as_str().to_string().into());
         }
+
+        // Each component still open at the end of the input, innermost
+        // first, is taken to end there.
+        let open = std::iter::once((ical_idx, ical)).chain(ical_stack.into_iter().rev());
+        for (idx, component) in open {
+            if !terminated {
+                let name = component.component_type.as_str().to_string();
+                self.note(self.input.len(), &name, DiagnosticKind::Repaired);
+            }
+            if let Some(place) = ical_components.get_mut(idx) {
+                *place = component;
+            }
+        }
+        Entry::ICalendar(ICalendar {
+            components: ical_components,
+        })
     }
 
     fn ical_parameters(&mut self, params: &mut Params) {

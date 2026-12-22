@@ -69,6 +69,11 @@ pub(crate) fn fixed_offset(seconds: i32) -> Option<Offset> {
 impl Tz {
     pub const UTC: Self = Self::Tz(IanaTz::UTC);
 
+    /// The id of this time zone, which [`Tz::from_id`] reads back.
+    ///
+    /// The library only builds a [`Tz::Fixed`] with an offset within one day.
+    /// One built with a longer offset has no id: it gives `u16::MAX`, for
+    /// which `from_id` returns `None`.
     pub fn as_id(&self) -> u16 {
         match self {
             Tz::Tz(tz) => tz.id(),
@@ -77,8 +82,11 @@ impl Tz {
             Tz::Fixed(offset) if offset.seconds() / 60 == 0 => Tz::UTC.as_id(),
             Tz::Fixed(offset) => {
                 let offset = offset.seconds() / 60;
-                debug_assert!((-1440..=1440).contains(&offset));
-                0x8000 | ((offset + 1440) as u16)
+                if (-1439..=1439).contains(&offset) {
+                    0x8000 | ((offset + 1440) as u16)
+                } else {
+                    u16::MAX
+                }
             }
             Tz::Floating => 0x8000,
         }
@@ -91,7 +99,6 @@ impl Tz {
             Some(Self::Floating)
         } else {
             let offset = (id & 0x7FFF) as i16 - 1440;
-            debug_assert!((-1440..=1440).contains(&offset));
             // A zero offset is UTC, which has its own id (`as_id` never gives a
             // fixed offset of zero).
             fixed_offset(offset as i32 * 60).map(Self::from)

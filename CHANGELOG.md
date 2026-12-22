@@ -1,6 +1,13 @@
 calcard-next 4.0.0 (unreleased)
 ===============================
 - **Breaking:** updated [`jiff`](https://docs.rs/jiff) from 0.2 to 1.1. Its types are part of the public API, so callers must also use `jiff` 1.x, which renames `Zoned` to `ZonedDateTime` and `to_zoned` to `to_zoned_datetime`. `Tz` ids are unchanged. The bundled IANA time zone database is now 2026f (was 2026e).
+- **Breaking:** `ICalendar::into_jscalendar`, `into_jscalendar_with_opt` and `into_jscalendar_with_report` return a `Result` with `error::ConvertError`, as the conversions from JSCalendar and JSContact do. The new `ConvertError::MissingComponent` reports a calendar without components, or a `component_ids` index without a component. The parser never returns such a calendar, but one that was built or deserialized can be, and converting it panicked. `VCard::into_jscontact` has no input it cannot convert and still returns the contact.
+- **Breaking:** all error types are now in the `error` module and implement `std::error::Error` with `thiserror`: `RRuleError`, `ValidationError`, `CalendarError` and `CalendarErrorType` did not. They are still exported from `datecalc::error` and `icalendar::dates`. `RRuleError` no longer implements `From<String>`.
+- Fix: the library has no `unwrap`, `expect`, `panic!`, `unreachable!` or assertion left outside its tests, and Clippy rejects new `unwrap`, `expect` and panicking macros.
+- Fix: a JSCalendar participant without a `calendarAddress`, and without properties that need a PARTICIPANT component, is kept on conversion to iCalendar, as `JSPROP;JSPTR=participants/<id>`. Before, it was lost (and panicked in debug builds).
+- Fix: writing an `ICalendar` or `ArchivedICalendar` without components, or with a `component_ids` index without a component, no longer panics; nothing is written for it.
+- Fix: `ICalendar::copy_timezones` no longer panics on a calendar without components, or whose topmost component is empty.
+- Fix: `Tz::from_id` returns `None` for any id that is not a time zone, instead of panicking in debug builds. `Tz::as_id` of a `Tz::Fixed` of a day or more, which the library never builds, is `u16::MAX`, for which `from_id` returns `None`. One of -24:00 had the id of `Tz::Floating`. No other id changes.
 - Updated the other dependencies to their latest versions. `ahash` 0.8.17 uses `getrandom` 0.4 and enables its `wasm_js` backend itself, so `wasm32-unknown-unknown` builds no longer have to depend on `getrandom` 0.3 to enable it.
 
 calcard-next 3.0.1 (2026-11-10)

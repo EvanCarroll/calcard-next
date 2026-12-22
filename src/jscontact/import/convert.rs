@@ -8,7 +8,7 @@ use crate::{
     diagnostic::{Diagnostic, DiagnosticKind, Location},
     jscontact::{
         JSContact, JSContactId, JSContactKind, JSContactProperty, JSContactValue,
-        import::{ConversionOptions, EntryState, GetObjectOrCreate, State},
+        import::{ConversionOptions, EntryState, State},
     },
     vcard::{
         Jscomp, VCard, VCardParameter, VCardParameterName, VCardParameterValue, VCardProperty,
@@ -129,8 +129,7 @@ impl VCard {
                     let kind = match &entry.entry.name {
                         VCardProperty::Anniversary => JSContactKind::Wedding,
                         VCardProperty::Bday => JSContactKind::Birth,
-                        VCardProperty::Deathdate => JSContactKind::Death,
-                        _ => unreachable!(),
+                        _ => JSContactKind::Death,
                     };
 
                     state.map_named_entry(
@@ -175,7 +174,7 @@ impl VCard {
                         } else {
                             &VCardProperty::Deathdate
                         };
-                        let mut patch_id = prop_id
+                        let patch_id = prop_id
                             .as_deref()
                             .filter(|prop_id| state.has_prop_id(patch_prop, prop_id))
                             .or_else(|| {
@@ -187,21 +186,17 @@ impl VCard {
                             })
                             .map(|prop_id| prop_id.to_string());
 
-                        if patch_id.is_none() && params.language.is_some() {
-                            entry
-                                .entry
-                                .params
-                                .push(VCardParameter::language(params.language.take().unwrap()));
+                        if patch_id.is_none()
+                            && let Some(language) = params.language()
+                        {
+                            entry.entry.params.push(VCardParameter::language(language));
                         }
 
-                        let entries =
-                            state.get_mut_object_or_insert(JSContactProperty::Anniversaries);
-
-                        if let Some(lang) = params.language() {
+                        if let Some((lang, patch_id)) = params.language().zip(patch_id.as_deref()) {
                             let path = format!(
                                 "{}/{}/{}/{}",
                                 JSContactProperty::Anniversaries::<I>.to_cow().as_ref(),
-                                patch_id.unwrap(),
+                                patch_id,
                                 JSContactProperty::Place::<I>.to_cow().as_ref(),
                                 JSContactProperty::Full::<I>.to_cow().as_ref()
                             );
@@ -218,53 +213,47 @@ impl VCard {
                                 .or_default()
                                 .push((path, text));
                         } else {
-                            // Place needs to be wrapped in an option to dance around the borrow checker
                             let prop_name = if !is_geo {
                                 JSContactProperty::Full
                             } else {
                                 JSContactProperty::Coordinates
                             };
-                            let mut place =
-                                Some(Map::from(vec![(Key::Property(prop_name.clone()), text)]));
+                            let place = Value::Object(Map::from(vec![(
+                                Key::Property(prop_name.clone()),
+                                text,
+                            )]));
 
-                            if let Some(anniversary) = patch_id.clone().and_then(|patch_id| {
-                                entries
-                                    .get_mut(&Key::Owned(patch_id))
-                                    .and_then(|v| v.as_object_mut())
-                            }) {
-                                anniversary.insert(
-                                    Key::Property(JSContactProperty::Place),
-                                    Value::Object(place.take().unwrap()),
-                                );
-                            }
-
-                            if place.is_some()
-                                && let Some((key, anniversary)) =
-                                    entries.iter_mut().find_map(|(k, v)| {
-                                        let obj = v.as_object_mut()?;
-                                        if obj.iter().any(|(k, v)| {
-                                            k == &Key::Property(JSContactProperty::Kind)
-                                                && v == &kind
-                                        }) {
-                                            Some((k, obj))
-                                        } else {
-                                            None
-                                        }
-                                    })
-                            {
-                                anniversary.insert(
-                                    Key::Property(JSContactProperty::Place),
-                                    Value::Object(place.take().unwrap()),
-                                );
-                                patch_id = Some(key.to_string().into_owned());
-                            }
-
-                            if let Some(place) = place {
-                                patch_id =
-                                    entries.insert_named(prop_id, Value::Object(place)).into();
-                            }
-
-                            let patch_id = patch_id.unwrap();
+                            let patch_id =
+                                state.with_object(JSContactProperty::Anniversaries, |entries| {
+                                    // The anniversary the place refers to, or else the
+                                    // first one of its kind.
+                                    let position = patch_id
+                                        .and_then(|patch_id| {
+                                            let patch_id = Key::Owned(patch_id);
+                                            entries
+                                                .iter()
+                                                .position(|(k, v)| *k == patch_id && v.is_object())
+                                        })
+                                        .or_else(|| {
+                                            entries.iter().position(|(_, v)| {
+                                                v.as_object().is_some_and(|obj| {
+                                                    obj.iter().any(|(k, v)| {
+                                                        k == &Key::Property(JSContactProperty::Kind)
+                                                            && v == &kind
+                                                    })
+                                                })
+                                            })
+                                        });
+                                    if let Some((key, Value::Object(anniversary))) = position
+                                        .and_then(|position| entries.as_mut_vec().get_mut(position))
+                                    {
+                                        anniversary
+                                            .insert(Key::Property(JSContactProperty::Place), place);
+                                        key.to_string().into_owned()
+                                    } else {
+                                        entries.insert_named(prop_id, place)
+                                    }
+                                });
 
                             entry.set_converted_to::<I>(&[
                                 JSContactProperty::Anniversaries::<I>.to_cow().as_ref(),
@@ -317,9 +306,9 @@ impl VCard {
                                 .push((path, text));
                         } else {
                             state.has_fn = true;
-                            state
-                                .get_mut_object_or_insert(JSContactProperty::Name)
-                                .insert(Key::Property(JSContactProperty::Full), text);
+                            state.with_object(JSContactProperty::Name, |object| {
+                                object.insert(Key::Property(JSContactProperty::Full), text);
+                            });
                             entry.set_converted_to::<I>(&[
                                 JSContactProperty::Name::<I>.to_cow().as_ref(),
                                 JSContactProperty::Full::<I>.to_cow().as_ref(),
@@ -352,11 +341,10 @@ impl VCard {
                             ],
                         );
 
-                        if params.language.is_some() && !state.has_n {
-                            entry
-                                .entry
-                                .params
-                                .push(VCardParameter::language(params.language.take().unwrap()));
+                        if !state.has_n
+                            && let Some(language) = params.language()
+                        {
+                            entry.entry.params.push(VCardParameter::language(language));
                         }
 
                         /*
@@ -498,11 +486,10 @@ impl VCard {
                                 .collect::<Vec<_>>();
                         }
 
-                        let name = state
-                            .entries
-                            .get_mut_object_or_insert(JSContactProperty::Name);
-
                         if let Some(lang) = params.language() {
+                            // The localization patches this object.
+                            state.with_object(JSContactProperty::Name, |_| ());
+
                             let path = format!(
                                 "{}/{}",
                                 JSContactProperty::Name::<I>.to_cow().as_ref(),
@@ -531,23 +518,25 @@ impl VCard {
                             }
                         } else {
                             state.has_n = true;
-                            name.extend(params.into_iter(&entry.entry.name));
-                            name.insert(
-                                Key::Property(JSContactProperty::Components),
-                                Value::Array(components),
-                            );
-                            if let Some(default_separator) = default_separator {
-                                name.insert_unchecked(
-                                    Key::Property(JSContactProperty::DefaultSeparator),
-                                    Value::Str(default_separator.into()),
+                            state.with_object(JSContactProperty::Name, |name| {
+                                name.extend(params.into_iter(&entry.entry.name));
+                                name.insert(
+                                    Key::Property(JSContactProperty::Components),
+                                    Value::Array(components),
                                 );
-                            }
-                            if is_ordered {
-                                name.insert_unchecked(
-                                    Key::Property(JSContactProperty::IsOrdered),
-                                    Value::Bool(true),
-                                );
-                            }
+                                if let Some(default_separator) = default_separator {
+                                    name.insert_unchecked(
+                                        Key::Property(JSContactProperty::DefaultSeparator),
+                                        Value::Str(default_separator.into()),
+                                    );
+                                }
+                                if is_ordered {
+                                    name.insert_unchecked(
+                                        Key::Property(JSContactProperty::IsOrdered),
+                                        Value::Bool(true),
+                                    );
+                                }
+                            });
                             entry.set_converted_to::<I>(&[
                                 JSContactProperty::Name::<I>.to_cow().as_ref(),
                                 JSContactProperty::Components::<I>.to_cow().as_ref(),
@@ -560,9 +549,9 @@ impl VCard {
                         && let Some(gram_gender) = entry.to_gram_gender()
                     {
                         state.extract_params(&entry.entry.name, &mut entry.entry.params, &[]);
-                        state
-                            .get_mut_object_or_insert(JSContactProperty::SpeakToAs)
-                            .insert(JSContactProperty::GrammaticalGender, gram_gender);
+                        state.with_object(JSContactProperty::SpeakToAs, |object| {
+                            object.insert(JSContactProperty::GrammaticalGender, gram_gender);
+                        });
                         state.has_gram_gender = true;
                         entry.set_converted_to::<I>(&[
                             JSContactProperty::SpeakToAs::<I>.to_cow().as_ref(),
@@ -611,8 +600,7 @@ impl VCard {
                     let kind = match &entry.entry.name {
                         VCardProperty::Photo => JSContactKind::Photo,
                         VCardProperty::Logo => JSContactKind::Logo,
-                        VCardProperty::Sound => JSContactKind::Sound,
-                        _ => unreachable!(),
+                        _ => JSContactKind::Sound,
                     };
                     state.map_named_entry(
                         &mut entry,
@@ -666,11 +654,10 @@ impl VCard {
                                 )
                             });
 
-                        if addr_patch.is_none() {
-                            entry
-                                .entry
-                                .params
-                                .push(VCardParameter::language(params.language().unwrap()));
+                        if addr_patch.is_none()
+                            && let Some(language) = params.language()
+                        {
+                            entry.entry.params.push(VCardParameter::language(language));
                         }
                         addr_patch
                     } else {
@@ -828,11 +815,14 @@ impl VCard {
                         }
                     }
 
-                    if let Some(lang) = params.language() {
-                        let path = format!(
-                            "{}/{}/{}",
+                    if let Some((lang, addr_patch)) = params.language().zip(addr_patch) {
+                        let address = format!(
+                            "{}/{}",
                             JSContactProperty::Addresses::<I>.to_cow().as_ref(),
-                            addr_patch.unwrap(),
+                            addr_patch,
+                        );
+                        let path = format!(
+                            "{address}/{}",
                             JSContactProperty::Components::<I>.to_cow().as_ref(),
                         );
                         entry.set_converted_to::<I>(&[
@@ -843,15 +833,12 @@ impl VCard {
 
                         let locale = state.localizations.entry(lang).or_default();
 
-                        let base_path = path.rsplit_once('/').unwrap().0;
                         for (prop_name, value) in params.into_iter(&entry.entry.name) {
-                            locale
-                                .push((format!("{}/{}", base_path, prop_name.to_string()), value));
+                            locale.push((format!("{address}/{}", prop_name.to_string()), value));
                         }
 
                         locale.push((path, Value::Array(components)));
                     } else {
-                        let entries = state.get_mut_object_or_insert(JSContactProperty::Addresses);
                         let mut addr = Map::from(Vec::with_capacity(4));
 
                         addr.extend(params.into_iter(&entry.entry.name));
@@ -872,7 +859,9 @@ impl VCard {
                             );
                         }
 
-                        let prop_id = entries.insert_named(prop_id, Value::Object(addr));
+                        let prop_id = state.with_object(JSContactProperty::Addresses, |entries| {
+                            entries.insert_named(prop_id, Value::Object(addr))
+                        });
 
                         entry.set_converted_to::<I>(&[
                             JSContactProperty::Addresses::<I>.to_cow().as_ref(),
@@ -937,8 +926,7 @@ impl VCard {
                     let key = Key::Property(match &entry.entry.name {
                         VCardProperty::Language => JSContactProperty::Language,
                         VCardProperty::Prodid => JSContactProperty::ProdId,
-                        VCardProperty::Uid => JSContactProperty::Uid,
-                        _ => unreachable!(),
+                        _ => JSContactProperty::Uid,
                     });
 
                     if !state.entries.contains_key(&key)
@@ -1084,8 +1072,7 @@ impl VCard {
                     let kind = match &entry.entry.name {
                         VCardProperty::Expertise => JSContactKind::Expertise,
                         VCardProperty::Hobby => JSContactKind::Hobby,
-                        VCardProperty::Interest => JSContactKind::Interest,
-                        _ => unreachable!(),
+                        _ => JSContactKind::Interest,
                     };
                     state.map_named_entry(
                         &mut entry,
@@ -1142,17 +1129,16 @@ impl VCard {
 
                     entry.set_converted_to::<I>(&[key.to_cow().as_ref()]);
 
-                    let obj = state.get_mut_object_or_insert(key);
-
-                    for key in entry.entry.values.drain(..).filter_map(|v| v.into_text()) {
-                        obj.insert(Key::from(key), Value::Bool(true));
-                    }
+                    state.with_object(key, |obj| {
+                        for key in entry.entry.values.drain(..).filter_map(|v| v.into_text()) {
+                            obj.insert(Key::from(key), Value::Bool(true));
+                        }
+                    });
                 }
                 VCardProperty::Created | VCardProperty::Rev => {
                     let key = Key::Property(match &entry.entry.name {
                         VCardProperty::Created => JSContactProperty::Created,
-                        VCardProperty::Rev => JSContactProperty::Updated,
-                        _ => unreachable!(),
+                        _ => JSContactProperty::Updated,
                     });
 
                     if !state.entries.contains_key(&key)
@@ -1181,8 +1167,7 @@ impl VCard {
                     let prop = match &entry.entry.name {
                         VCardProperty::Url => JSContactProperty::Links,
                         VCardProperty::Key => JSContactProperty::CryptoKeys,
-                        VCardProperty::Caladruri => JSContactProperty::SchedulingAddresses,
-                        _ => unreachable!(),
+                        _ => JSContactProperty::SchedulingAddresses,
                     };
                     state.map_named_entry(
                         &mut entry,
@@ -1201,8 +1186,7 @@ impl VCard {
                 VCardProperty::Fburl | VCardProperty::Caluri => {
                     let kind = match &entry.entry.name {
                         VCardProperty::Fburl => JSContactKind::FreeBusy,
-                        VCardProperty::Caluri => JSContactKind::Calendar,
-                        _ => unreachable!(),
+                        _ => JSContactKind::Calendar,
                     };
                     state.map_named_entry(
                         &mut entry,
@@ -1232,9 +1216,8 @@ impl VCard {
                             JSContactProperty::RelatedTo::<I>.to_cow().as_ref(),
                             text.as_ref(),
                         ]);
-                        state
-                            .get_mut_object_or_insert(JSContactProperty::RelatedTo)
-                            .insert(
+                        state.with_object(JSContactProperty::RelatedTo, |related| {
+                            related.insert(
                                 Key::from(text),
                                 Value::Object(Map::from(vec![(
                                     Key::Property(JSContactProperty::Relation),
@@ -1248,6 +1231,7 @@ impl VCard {
                                     ))),
                                 )])),
                             );
+                        });
                     }
                 }
                 VCardProperty::Tz | VCardProperty::Geo => {
@@ -1255,11 +1239,10 @@ impl VCard {
                         VCardProperty::Tz => {
                             (Key::Property(JSContactProperty::TimeZone), entry.to_tz())
                         }
-                        VCardProperty::Geo => (
+                        _ => (
                             Key::Property(JSContactProperty::Coordinates),
                             entry.to_text(),
                         ),
-                        _ => unreachable!(),
                     };
 
                     if let Some(value) = value {
@@ -1273,31 +1256,29 @@ impl VCard {
 
                         entry.set_map_name();
 
-                        let addresses =
-                            state.get_mut_object_or_insert(JSContactProperty::Addresses);
-                        if let Some(addr) = prop_id
-                            .clone()
-                            .and_then(|prop_id| addresses.get_mut(&Key::Owned(prop_id)))
-                            .and_then(|v| v.as_object_mut())
-                            .filter(|v| !v.contains_key(&key))
-                        {
-                            entry.set_converted_to::<I>(&[
-                                JSContactProperty::Addresses::<I>.to_cow().as_ref(),
-                                prop_id.clone().unwrap().as_str(),
-                                key.to_string().as_ref(),
-                            ]);
-                            addr.insert(key, value);
-                        } else {
-                            let prop_id = addresses.insert_named(
-                                None,
-                                Value::Object(Map::from(vec![(key.clone(), value)])),
-                            );
-                            entry.set_converted_to::<I>(&[
-                                JSContactProperty::Addresses::<I>.to_cow().as_ref(),
-                                prop_id.as_str(),
-                                key.to_string().as_ref(),
-                            ]);
-                        }
+                        let name = key.to_string().into_owned();
+                        let prop_id =
+                            state.with_object(JSContactProperty::Addresses, |addresses| {
+                                if let Some(prop_id) = prop_id
+                                    && let Some(addr) = addresses
+                                        .get_mut(&Key::Owned(prop_id.clone()))
+                                        .and_then(|v| v.as_object_mut())
+                                        .filter(|v| !v.contains_key(&key))
+                                {
+                                    addr.insert(key, value);
+                                    prop_id
+                                } else {
+                                    addresses.insert_named(
+                                        None,
+                                        Value::Object(Map::from(vec![(key, value)])),
+                                    )
+                                }
+                            });
+                        entry.set_converted_to::<I>(&[
+                            JSContactProperty::Addresses::<I>.to_cow().as_ref(),
+                            prop_id.as_str(),
+                            name.as_str(),
+                        ]);
                     }
                 }
                 VCardProperty::Other(name)

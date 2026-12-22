@@ -297,7 +297,7 @@ impl ICalendarEntry {
             return self.with_date_time(dt);
         }
 
-        debug_assert!(self.values.is_empty());
+        self.values.clear();
         if !self.has_parameter(&ICalendarParameterName::Value) {
             self.params
                 .push(ICalendarParameter::value(ICalendarValueType::Date));
@@ -336,7 +336,7 @@ impl ICalendarEntry {
             return self.with_date_times(dts);
         }
 
-        debug_assert!(self.values.is_empty());
+        self.values.clear();
         if !self.has_parameter(&ICalendarParameterName::Value) {
             self.params
                 .push(ICalendarParameter::value(ICalendarValueType::Date));
@@ -349,7 +349,7 @@ impl ICalendarEntry {
     }
 
     pub(super) fn with_date_time(mut self, dt: ZonedDateTime) -> Self {
-        debug_assert!(self.values.is_empty());
+        self.values.clear();
 
         // A date-time value cannot have the PERIOD value type
         self.params.retain(|param| {
@@ -394,7 +394,7 @@ impl ICalendarEntry {
     }
 
     pub(super) fn with_date_times(mut self, dts: Vec<ZonedDateTime>) -> Self {
-        debug_assert!(self.values.is_empty());
+        self.values.clear();
 
         let tz_id = self.tz_id();
         let has_tz_id = tz_id.is_some();

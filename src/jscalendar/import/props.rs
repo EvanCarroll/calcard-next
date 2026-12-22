@@ -7,6 +7,7 @@
 use crate::{
     common::{
         Data, IanaString, IanaType,
+        jsprop::{apply_jsprop, with_object},
         timezone::{TzTimestamp, ZonedTz},
     },
     icalendar::{
@@ -32,19 +33,23 @@ pub(super) type OverridePatch<I, B> = (
 );
 
 impl<I: JSCalendarId, B: JSCalendarId> State<I, B> {
+    /// Adds the object `entry` converts to, under `top_property_name`: the
+    /// `main` property and its value, which the id is derived from if the
+    /// entry has no JSID, the `extra` ones, and the parameters in `extract`.
     pub(super) fn map_named_entry(
         &mut self,
         entry: &mut EntryState,
         extract: &[ICalendarParameterName],
         top_property_name: JSCalendarProperty<I>,
-        values: impl IntoIterator<
+        main: (JSCalendarProperty<I>, String),
+        extra: impl IntoIterator<
             Item = (
                 Key<'static, JSCalendarProperty<I>>,
                 Value<'static, JSCalendarProperty<I>, JSCalendarValue<I, B>>,
             ),
         >,
     ) {
-        self.map_named_entry_with_id(entry, extract, top_property_name, values, None)
+        self.map_named_entry_with_id(entry, extract, top_property_name, main, extra, None)
     }
 
     pub(super) fn map_named_entry_with_id(
@@ -52,7 +57,8 @@ impl<I: JSCalendarId, B: JSCalendarId> State<I, B> {
         entry: &mut EntryState,
         extract: &[ICalendarParameterName],
         top_property_name: JSCalendarProperty<I>,
-        values: impl IntoIterator<
+        main: (JSCalendarProperty<I>, String),
+        extra: impl IntoIterator<
             Item = (
                 Key<'static, JSCalendarProperty<I>>,
                 Value<'static, JSCalendarProperty<I>, JSCalendarValue<I, B>>,
@@ -60,25 +66,15 @@ impl<I: JSCalendarId, B: JSCalendarId> State<I, B> {
         >,
         default_id: Option<String>,
     ) {
-        // Obtain main property and value
-        let mut values = values.into_iter().peekable();
-        let (property, value) = match values.peek() {
-            Some((property, Value::Str(s))) => (property, s.as_ref()),
-            Some((property, _)) => {
-                debug_assert!(false, "Cannot generate jsid without a string value");
-                (property, "unknown")
-            }
-            _ => {
-                panic!("Cannot generate jsid without a value");
-            }
-        };
+        let (property, value) = main;
+        let property = Key::Property(property);
 
         // Obtain or calculate JSID
         let mut parameters = AHashMap::new();
         let js_id = parameters
             .extract_params(&mut entry.entry, extract)
             .or(default_id)
-            .unwrap_or_else(|| uuid5(value));
+            .unwrap_or_else(|| uuid5(&value));
 
         // Set converted props
         entry.set_converted_to::<I>(&[
@@ -87,28 +83,27 @@ impl<I: JSCalendarId, B: JSCalendarId> State<I, B> {
             property.to_string().as_ref(),
         ]);
 
-        let obj = self
-            .get_mut_object_or_insert(top_property_name)
-            .insert_or_get_mut(Key::Owned(js_id), Value::new_object())
-            .as_object_mut()
-            .unwrap();
-
-        for (key, value) in values.chain(parameters) {
-            if let Some(current_value) = obj.get_mut(&key) {
-                match (value, current_value) {
-                    (Value::Object(new_obj), Value::Object(existing_obj)) => {
-                        for (key, value) in new_obj.into_vec() {
-                            existing_obj.insert(key, value);
+        let values = std::iter::once((property, Value::Str(value.into())))
+            .chain(extra)
+            .chain(parameters);
+        self.with_object(top_property_name, |objects| {
+            with_object(
+                objects.insert_or_get_mut(Key::Owned(js_id), Value::new_object()),
+                |obj| {
+                    for (key, value) in values {
+                        match (value, obj.get_mut(&key)) {
+                            (Value::Object(new_obj), Some(Value::Object(existing_obj))) => {
+                                for (key, value) in new_obj.into_vec() {
+                                    existing_obj.insert(key, value);
+                                }
+                            }
+                            (value, Some(current_value)) => *current_value = value,
+                            (value, None) => obj.insert_unchecked(key, value),
                         }
                     }
-                    (value, current_value) => {
-                        *current_value = value;
-                    }
-                }
-            } else {
-                obj.insert_unchecked(key, value);
-            }
-        }
+                },
+            )
+        });
     }
 
     pub(super) fn insert_recurrence_override(
@@ -116,12 +111,9 @@ impl<I: JSCalendarId, B: JSCalendarId> State<I, B> {
         key: Key<'static, JSCalendarProperty<I>>,
         value: Value<'static, JSCalendarProperty<I>, JSCalendarValue<I, B>>,
     ) {
-        self.entries
-            .entry(Key::Property(JSCalendarProperty::RecurrenceOverrides))
-            .or_insert_with(Value::new_object)
-            .as_object_mut()
-            .unwrap()
-            .insert(key, value);
+        self.with_object(JSCalendarProperty::RecurrenceOverrides, |overrides| {
+            overrides.insert(key, value);
+        });
     }
 
     pub(super) fn add_period_conversion_prop(&mut self, converted_to: String) {
@@ -305,7 +297,7 @@ impl<I: JSCalendarId, B: JSCalendarId> State<I, B> {
         let mut obj = Value::Object(self.entries.into_iter().collect());
         if !self.patch_objects.is_empty() {
             for (ptr, patch) in self.patch_objects {
-                crate::common::jsprop::apply_jsprop(&mut obj, &ptr, patch);
+                apply_jsprop(&mut obj, &ptr, patch);
             }
         }
 
@@ -428,16 +420,20 @@ impl<I: JSCalendarId, B: JSCalendarId> State<I, B> {
             })
     }
 
+    /// Runs `f` on the object in the property `key`, which is created if it
+    /// does not exist.
     #[inline]
-    pub(super) fn get_mut_object_or_insert(
+    pub(super) fn with_object<R>(
         &mut self,
         key: JSCalendarProperty<I>,
-    ) -> &mut Map<'static, JSCalendarProperty<I>, JSCalendarValue<I, B>> {
-        self.entries
-            .entry(Key::Property(key))
-            .or_insert_with(|| Value::Object(Map::from(Vec::new())))
-            .as_object_mut()
-            .unwrap()
+        f: impl FnOnce(&mut Map<'static, JSCalendarProperty<I>, JSCalendarValue<I, B>>) -> R,
+    ) -> R {
+        with_object(
+            self.entries
+                .entry(Key::Property(key))
+                .or_insert_with(Value::new_object),
+            f,
+        )
     }
 }
 
@@ -466,19 +462,14 @@ impl EntryState {
 
         self.jcal_parameters(&mut params, &mut value_type);
 
-        let values = if self.entry.values.len() == 1 {
-            self.entry
-                .values
-                .into_iter()
-                .next()
-                .unwrap()
-                .into_jscalendar_value(value_type.as_ref())
-        } else {
-            let mut values = Vec::with_capacity(self.entry.values.len());
-            for value in self.entry.values {
-                values.push(value.into_jscalendar_value(value_type.as_ref()));
-            }
-            Value::Array(values)
+        let values = match <[_; 1]>::try_from(self.entry.values) {
+            Ok([value]) => value.into_jscalendar_value(value_type.as_ref()),
+            Err(values) => Value::Array(
+                values
+                    .into_iter()
+                    .map(|value| value.into_jscalendar_value(value_type.as_ref()))
+                    .collect(),
+            ),
         };
         Value::Array(vec![
             Value::Str(self.entry.name.as_str().to_ascii_lowercase().into()),

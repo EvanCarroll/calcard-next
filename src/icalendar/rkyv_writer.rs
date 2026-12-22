@@ -21,6 +21,9 @@ use std::{
 };
 
 impl ArchivedICalendar {
+    /// Writes the calendar, starting at its first component. Nothing is
+    /// written for an index in `component_ids` that has no component, or for
+    /// a calendar without components.
     pub fn write_to(&self, out: &mut impl Write) -> std::fmt::Result {
         let _v = [0.into()];
         let mut component_iter: Iter<'_, rkyv::primitive::ArchivedU32> = _v.iter();
@@ -28,10 +31,9 @@ impl ArchivedICalendar {
 
         loop {
             if let Some(component_id) = component_iter.next() {
-                let component = self
-                    .components
-                    .get(component_id.to_native() as usize)
-                    .unwrap();
+                let Some(component) = self.components.get(component_id.to_native() as usize) else {
+                    continue;
+                };
                 write_component_begin(out, component.component_type.as_str())?;
 
                 for entry in component.entries.iter() {

@@ -10,12 +10,13 @@ use super::{
 };
 use crate::{
     common::{DateTimeResult, timezone::Tz},
-    datecalc::{RRuleIter, error::RRuleError, rrule::RRule},
+    datecalc::{RRuleIter, rrule::RRule},
     icalendar::ICalendarParameterName,
 };
 use ahash::{AHashMap, AHashSet};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
-use std::fmt::{Display, Formatter};
+
+pub use crate::error::{CalendarError, CalendarErrorType};
 
 /// How long an instance lasts (RFC 5545, Section 3.3.6): a number of nominal
 /// days, which keep the wall time across daylight saving changes, then an
@@ -131,23 +132,6 @@ pub enum TimeOrDelta<T, D> {
     /// An exact duration, which cannot express a nominal day across a
     /// daylight saving change.
     Delta(D),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct CalendarError {
-    pub comp_id: u32,
-    pub error: CalendarErrorType,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub enum CalendarErrorType {
-    MissingDtStart,
-    InvalidDtStart,
-    InvalidDtEnd,
-    InvalidDuration,
-    RRule(RRuleError),
 }
 
 impl ICalendar {
@@ -417,7 +401,7 @@ pub(crate) fn rule_instances(
     }
     let mut rrule = rrule
         .validate(floating_start.clone())
-        .map_err(CalendarErrorType::RRule)?;
+        .map_err(CalendarErrorType::from)?;
     if until.is_some()
         && let Some(local) = &rrule.until
         && let Ok(widened) = local.checked_add(SignedDuration::from_hours(48))
@@ -746,54 +730,47 @@ impl ICalendarComponent {
                         return Err(CalendarErrorType::MissingDtStart);
                     }
                     ICalendarComponentType::VTodo => {
-                        let mut due_idx = None;
-                        let mut completed_idx = None;
-                        let mut created_idx = None;
-
-                        for (idx, (prop, dt, _)) in todo_dates.iter().enumerate() {
-                            if dt.is_some() {
-                                match prop {
-                                    ICalendarProperty::Due => due_idx = Some(idx),
-                                    ICalendarProperty::Completed => completed_idx = Some(idx),
-                                    ICalendarProperty::Created => created_idx = Some(idx),
-                                    _ => (),
-                                }
+                        let (mut due, mut completed, mut created) = (None, None, None);
+                        for (prop, dt, tzid) in &mut todo_dates {
+                            let date = match prop {
+                                ICalendarProperty::Due => &mut due,
+                                ICalendarProperty::Completed => &mut completed,
+                                ICalendarProperty::Created => &mut created,
+                                _ => continue,
+                            };
+                            if let Some(dt) = dt.take() {
+                                *date = Some((dt, *tzid));
                             }
                         }
 
-                        match (due_idx, completed_idx, created_idx) {
-                            (Some(due_idx), _, _) => {
+                        let (start, tzid) = match (due, completed, created) {
+                            (Some(due), _, _) => {
                                 overlap = Overlap::TodoDue;
-                                let due = &mut todo_dates[due_idx];
-                                dt_start_tzid = due.2;
                                 dt_start_has_time = true;
-                                due.1.take().unwrap()
+                                due
                             }
-                            (_, Some(completed_idx), Some(created_idx)) => {
+                            (None, Some((completed, tzid)), Some(created)) => {
                                 overlap = Overlap::Closed;
-                                let completed = &mut todo_dates[completed_idx];
-                                dt_end = completed.1.take();
-                                dt_end_tzid = completed.2;
-
-                                let created = &mut todo_dates[created_idx];
-                                dt_start_tzid = created.2;
-                                created.1.take().unwrap()
+                                dt_end = Some(completed);
+                                dt_end_tzid = tzid;
+                                created
                             }
-                            (_, Some(date_idx), _) | (_, _, Some(date_idx)) => {
-                                overlap = if completed_idx.is_some() {
-                                    Overlap::Closed
-                                } else {
-                                    Overlap::OpenEnded
-                                };
-                                let date = &mut todo_dates[date_idx];
-                                dt_start_tzid = date.2;
+                            (None, Some(completed), None) => {
+                                overlap = Overlap::Closed;
                                 dt_start_has_time = true;
-                                date.1.take().unwrap()
+                                completed
                             }
-                            _ => {
+                            (None, None, Some(created)) => {
+                                overlap = Overlap::OpenEnded;
+                                dt_start_has_time = true;
+                                created
+                            }
+                            (None, None, None) => {
                                 return Ok(None);
                             }
-                        }
+                        };
+                        dt_start_tzid = tzid;
+                        start
                     }
                     _ => {
                         return Ok(None);
@@ -982,17 +959,5 @@ impl CalendarEvent<ZonedDateTime, TimeOrDelta<ZonedDateTime, SignedDuration>> {
             start: self.start,
             end,
         })
-    }
-}
-
-impl Display for CalendarErrorType {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CalendarErrorType::MissingDtStart => write!(f, "Missing DTSTART property"),
-            CalendarErrorType::InvalidDtStart => write!(f, "Invalid DTSTART property"),
-            CalendarErrorType::InvalidDtEnd => write!(f, "Invalid DTEND property"),
-            CalendarErrorType::InvalidDuration => write!(f, "Invalid DURATION property"),
-            CalendarErrorType::RRule(err) => write!(f, "RRule error: {err}"),
-        }
     }
 }

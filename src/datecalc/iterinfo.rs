@@ -201,15 +201,13 @@ impl IterInfo {
     ///
     /// This is usually called after calling the `increment_counter_date` where we know
     /// that we get a valid `DateTime` back, and there is no need to do any duplicate
-    /// validation.
+    /// validation. Frequencies longer than hourly have the same timeset every day.
     pub fn get_timeset_unchecked(&self, hour: u8, minute: u8, second: u8) -> Vec<civil::Time> {
         match self.rrule.freq {
             ICalendarFrequency::Hourly => self.hour_timeset(hour),
             ICalendarFrequency::Minutely => self.min_timeset(hour, minute),
             ICalendarFrequency::Secondly => Self::sec_timeset(hour, minute, second),
-            _ => unreachable!(
-                "This method is never called with an invalid frequency and is not publicly exposed"
-            ),
+            _ => self.day_timeset(),
         }
     }
 
@@ -241,20 +239,24 @@ impl IterInfo {
 
                 self.get_timeset_unchecked(hour, minute, second)
             }
-            _ => self
-                .rrule
-                .by_hour
-                .iter()
-                .flat_map(|hour| {
-                    self.rrule.by_minute.iter().flat_map(move |minute| {
-                        self.rrule
-                            .by_second
-                            .iter()
-                            .filter_map(move |second| time_from_hms(*hour, *minute, *second))
-                    })
-                })
-                .collect(),
+            _ => self.day_timeset(),
         }
+    }
+
+    /// The times of day given by BYHOUR, BYMINUTE and BYSECOND.
+    fn day_timeset(&self) -> Vec<civil::Time> {
+        self.rrule
+            .by_hour
+            .iter()
+            .flat_map(|hour| {
+                self.rrule.by_minute.iter().flat_map(move |minute| {
+                    self.rrule
+                        .by_second
+                        .iter()
+                        .filter_map(move |second| time_from_hms(*hour, *minute, *second))
+                })
+            })
+            .collect()
     }
 
     pub fn rrule(&self) -> &RRule {

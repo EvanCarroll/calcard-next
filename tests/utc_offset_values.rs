@@ -83,7 +83,7 @@ fn an_offset_survives_jscalendar() {
     ] {
         let ical = ICalendar::parse(calendar(dtstart)).expect("parses");
         let expected = instant(&ical);
-        let js = ical.into_jscalendar::<String, String>();
+        let js = ical.into_jscalendar::<String, String>().unwrap();
         let json: serde_json::Value = serde_json::from_str(&js.to_string_pretty()).unwrap();
         let entry = &json["entries"][0];
         assert_eq!(entry["start"], start, "{entry:#}");
@@ -112,6 +112,7 @@ fn a_whole_hour_offset_keeps_its_etc_zone() {
     let expected = instant(&ical);
     let back = ical
         .into_jscalendar::<String, String>()
+        .unwrap()
         .into_icalendar()
         .expect("converts");
     let written = back.to_string();

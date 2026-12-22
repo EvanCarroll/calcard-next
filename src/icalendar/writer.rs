@@ -24,13 +24,18 @@ use std::{
 };
 
 impl ICalendar {
+    /// Writes the calendar, starting at its first component. Nothing is
+    /// written for an index in `component_ids` that has no component, or for
+    /// a calendar without components.
     pub fn write_to(&self, out: &mut impl Write) -> std::fmt::Result {
         let mut component_iter: Iter<'_, u32> = [0].iter();
         let mut component_stack = Vec::with_capacity(4);
 
         loop {
             if let Some(component_id) = component_iter.next() {
-                let component = self.components.get(*component_id as usize).unwrap();
+                let Some(component) = self.components.get(*component_id as usize) else {
+                    continue;
+                };
                 write_boundary(out, "BEGIN:", component.component_type.as_str())?;
 
                 for entry in &component.entries {

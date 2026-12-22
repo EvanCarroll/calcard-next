@@ -238,7 +238,7 @@ fn render_events(out: &mut String, ical: &ICalendar, default_tz: Tz) {
 #[cfg(feature = "jmap")]
 fn render_ical_roundtrip(out: &mut String, name: &str, input: &str) {
     let ical = parse_ical(input);
-    let jscal = ical.into_jscalendar::<String, String>();
+    let jscal = ical.into_jscalendar::<String, String>().unwrap();
     let json = canon_json(&jscal.to_string_pretty());
     let back = jscal
         .into_icalendar()
@@ -292,7 +292,12 @@ fn golden_jscalendar_ical_roundtrip() {
         let ics = canon_text(&ical.to_string());
         writeln!(out, "== {name}\n{ics}").unwrap();
         render_events(&mut out, &ical, Tz::Floating);
-        let back = canon_json(&ical.into_jscalendar::<String, String>().to_string_pretty());
+        let back = canon_json(
+            &ical
+                .into_jscalendar::<String, String>()
+                .unwrap()
+                .to_string_pretty(),
+        );
         writeln!(out, "--\n{back}").unwrap();
     }
     check_golden("jscalendar_ical.txt", &out);
@@ -313,7 +318,12 @@ fn golden_jscalendar_v1() {
         let ics = canon_text(&ical.to_string());
         writeln!(out, "== {name}\n{upgraded}\n--\n{ics}").unwrap();
         render_events(&mut out, &ical, Tz::Floating);
-        let back = canon_json(&ical.into_jscalendar::<String, String>().to_string_pretty());
+        let back = canon_json(
+            &ical
+                .into_jscalendar::<String, String>()
+                .unwrap()
+                .to_string_pretty(),
+        );
         writeln!(out, "--\n{back}").unwrap();
     }
     check_golden("jscalendar_v1.txt", &out);
@@ -507,8 +517,9 @@ fn golden_diagnostics() {
             writeln!(out, "parsed: {diagnostic} at {path}").unwrap();
         }
         let copy = ical.clone();
-        let (jscal, report) =
-            ical.into_jscalendar_with_report::<String, String>(Default::default());
+        let (jscal, report) = ical
+            .into_jscalendar_with_report::<String, String>(Default::default())
+            .unwrap();
         for diagnostic in report {
             let path = copy.path(&diagnostic.location).unwrap_or_default();
             writeln!(out, "to jscalendar: {diagnostic} at {path}").unwrap();

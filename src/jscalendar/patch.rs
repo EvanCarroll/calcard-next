@@ -130,7 +130,7 @@ fn apply_entries<'p, 'x: 'p, I: JSCalendarId + 'p, B: JSCalendarId + 'p>(
         check_one(target, path, value)?;
     }
     for (path, value) in paths {
-        apply_one(target, &path, value.clone());
+        apply_one(target, &path, value.clone())?;
     }
     Ok(())
 }
@@ -240,14 +240,14 @@ fn check_one<I: JSCalendarId, B: JSCalendarId>(
     }
 }
 
-/// Sets `value` at `path`, which [`check_one`] accepted.
+/// Sets `value` at `path`. This only fails for a path [`check_one`] rejects.
 fn apply_one<'x, I: JSCalendarId, B: JSCalendarId>(
     root: &mut JSMap<'x, I, B>,
     path: &[Segment<I>],
     value: JSValue<'x, I, B>,
-) {
+) -> Result<(), PatchError> {
     let Some((last, parents)) = path.split_last() else {
-        return;
+        return Err(PatchError::InvalidPointer(path_string(path)));
     };
     let mut current = ParentMut::Object(root);
     for segment in parents {
@@ -258,10 +258,7 @@ fn apply_one<'x, I: JSCalendarId, B: JSCalendarId>(
         current = match next {
             Some(Value::Object(map)) => ParentMut::Object(map),
             Some(Value::Array(array)) => ParentMut::Array(array),
-            _ => {
-                debug_assert!(false, "unchecked pointer {}", path_string(path));
-                return;
-            }
+            _ => return Err(PatchError::MissingParent(path_string(path))),
         };
     }
 
@@ -276,12 +273,12 @@ fn apply_one<'x, I: JSCalendarId, B: JSCalendarId>(
                 map.insert_unchecked(key, value);
             }
         }
-        ParentMut::Array(array) => {
-            if let Some(existing) = last.as_index().and_then(|index| array.get_mut(index)) {
-                *existing = value;
-            }
-        }
+        ParentMut::Array(array) => match last.as_index().and_then(|index| array.get_mut(index)) {
+            Some(existing) => *existing = value,
+            None => return Err(PatchError::ArrayChange(path_string(path))),
+        },
     }
+    Ok(())
 }
 
 enum ParentMut<'a, 'x, I: JSCalendarId, B: JSCalendarId> {
@@ -319,15 +316,11 @@ fn diff_into<'x, I: JSCalendarId, B: JSCalendarId>(
     }
 
     for (key, target_value) in target.iter() {
-        match base.get(key) {
-            Some(base_value) if value_eq(base_value, target_value) => {}
-            Some(Value::Object(base_obj))
-                if matches!(target_value, Value::Object(target_obj)
-                    if is_pointer_safe(base_obj) && is_pointer_safe(target_obj)) =>
+        match (base.get(key), target_value) {
+            (Some(base_value), _) if value_eq(base_value, target_value) => {}
+            (Some(Value::Object(base_obj)), Value::Object(target_obj))
+                if is_pointer_safe(base_obj) && is_pointer_safe(target_obj) =>
             {
-                let Value::Object(target_obj) = target_value else {
-                    unreachable!()
-                };
                 prefix.push(JsonPointerItem::Key(key.to_owned()));
                 let mut sub = Map::from(Vec::new());
                 diff_into(base_obj, target_obj, prefix, &mut sub);

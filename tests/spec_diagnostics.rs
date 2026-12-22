@@ -344,7 +344,9 @@ fn icalendar_kinds() {
 fn icalendar_not_converted() {
     let ical = ical(ICAL);
     let copy = ical.clone();
-    let (_, report) = ical.into_jscalendar_with_report::<String, String>(Default::default());
+    let (_, report) = ical
+        .into_jscalendar_with_report::<String, String>(Default::default())
+        .unwrap();
     let found = ical_report(&copy, &report);
     for (path, property) in [
         ("VCALENDAR/X-WR-CALNAME", "X-WR-CALNAME"),
@@ -368,7 +370,9 @@ fn dropped_icalendar_data_is_still_reported() {
     let ical = ical(ICAL);
     let copy = ical.clone();
     let options = ConversionOptions::default().include_ical_components(false);
-    let (js, report) = ical.into_jscalendar_with_report::<String, String>(options);
+    let (js, report) = ical
+        .into_jscalendar_with_report::<String, String>(options)
+        .unwrap();
     assert!(!js.to_string_pretty().contains("FOO-BAR"));
     assert!(ical_report(&copy, &report).contains(&(
         "VCALENDAR/VEVENT[0]/FOO-BAR".into(),
@@ -382,9 +386,10 @@ fn a_report_does_not_change_the_conversion() {
     let value = |js: &JSCalendar<'_, String, String>| {
         serde_json::from_str::<serde_json::Value>(&js.to_string_pretty()).unwrap()
     };
-    let plain = ical(ICAL).into_jscalendar::<String, String>();
-    let (reported, _) =
-        ical(ICAL).into_jscalendar_with_report::<String, String>(Default::default());
+    let plain = ical(ICAL).into_jscalendar::<String, String>().unwrap();
+    let (reported, _) = ical(ICAL)
+        .into_jscalendar_with_report::<String, String>(Default::default())
+        .unwrap();
     assert_eq!(value(&plain), value(&reported));
 
     let plain = two_rules().into_icalendar().unwrap();

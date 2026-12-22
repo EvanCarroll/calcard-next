@@ -329,9 +329,13 @@ impl Parser<'_> {
                             ) => {
                                 structured.push(value);
                             }
-                            (true, Some(VCardValue::Text(prev_value)), VCardValue::Text(value)) => {
-                                *entry.values.last_mut().unwrap() =
-                                    VCardValue::Component(vec![std::mem::take(prev_value), value]);
+                            (true, Some(last @ VCardValue::Text(_)), VCardValue::Text(value)) => {
+                                let mut structured = Vec::with_capacity(2);
+                                if let VCardValue::Text(first) = last {
+                                    structured.push(std::mem::take(first));
+                                }
+                                structured.push(value);
+                                *last = VCardValue::Component(structured);
                             }
                             (_, _, value) => {
                                 entry.values.push(value);

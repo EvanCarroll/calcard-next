@@ -343,6 +343,7 @@ fn unknown_trigger_is_preserved() {
         &ICalendar::parse(&text)
             .unwrap()
             .into_jscalendar::<String, String>()
+            .unwrap()
             .to_string_pretty(),
     )
     .unwrap();

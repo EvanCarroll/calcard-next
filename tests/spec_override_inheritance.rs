@@ -107,7 +107,8 @@ fn exported_override_describes_the_whole_occurrence() {
 fn round_trip_keeps_the_patch_minimal() {
     let back = ICalendar::parse(to_icalendar().to_string())
         .expect("parses")
-        .into_jscalendar::<String, String>();
+        .into_jscalendar::<String, String>()
+        .unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&back.to_string_pretty()).expect("valid JSON");
     assert_eq!(

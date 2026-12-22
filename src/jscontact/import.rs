@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use ahash::AHashMap;
-use jmap_tools::{JsonPointer, Key, Map, Value};
+use jmap_tools::{JsonPointer, Key, Value};
 use std::collections::HashMap;
 
 pub mod convert;
@@ -123,38 +123,6 @@ struct ExtractedParams {
     service_type: Option<String>,
     username: Option<String>,
     jscomps: Vec<Jscomp>,
-}
-
-trait GetObjectOrCreate<I, B>
-where
-    I: JSContactId,
-    B: JSContactId,
-{
-    fn get_mut_object_or_insert(
-        &mut self,
-        key: JSContactProperty<I>,
-    ) -> &mut Map<'static, JSContactProperty<I>, JSContactValue<I, B>>;
-}
-
-impl<I, B> GetObjectOrCreate<I, B>
-    for AHashMap<
-        Key<'static, JSContactProperty<I>>,
-        Value<'static, JSContactProperty<I>, JSContactValue<I, B>>,
-    >
-where
-    I: JSContactId,
-    B: JSContactId,
-{
-    #[inline]
-    fn get_mut_object_or_insert(
-        &mut self,
-        key: JSContactProperty<I>,
-    ) -> &mut Map<'static, JSContactProperty<I>, JSContactValue<I, B>> {
-        self.entry(Key::Property(key))
-            .or_insert_with(|| Value::Object(Map::from(Vec::new())))
-            .as_object_mut()
-            .unwrap()
-    }
 }
 
 impl Default for ConversionOptions {

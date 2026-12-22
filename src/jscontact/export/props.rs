@@ -47,18 +47,10 @@ where
                     );
                 }
                 Value::Null => {
-                    *obj = Value::Object(Map::from(vec![(key, Value::Null)]));
-                    return build_path(
-                        &mut obj
-                            .as_object_mut()
-                            .unwrap()
-                            .as_mut_vec()
-                            .last_mut()
-                            .unwrap()
-                            .1,
-                        ptr,
-                        value,
-                    );
+                    let mut child = Value::Null;
+                    let rejected = build_path(&mut child, ptr, value);
+                    *obj = Value::Object(Map::from(vec![(key, child)]));
+                    return rejected;
                 }
                 _ => {}
             },
@@ -79,6 +71,15 @@ where
     } else {
         *obj = value;
         None
+    }
+}
+
+/// The value of one component of a structured property, such as N or ADR.
+pub(super) fn component_value(texts: Option<Vec<String>>) -> VCardValue {
+    match texts.map(<[String; 1]>::try_from) {
+        Some(Ok([text])) => VCardValue::Text(text),
+        Some(Err(texts)) if !texts.is_empty() => VCardValue::Component(texts),
+        _ => VCardValue::Text(String::new()),
     }
 }
 

@@ -23,7 +23,8 @@ const SERIES: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n\
 fn this_and_future_survives_a_round_trip() {
     let js = ICalendar::parse(SERIES)
         .expect("parses")
-        .into_jscalendar::<String, String>();
+        .into_jscalendar::<String, String>()
+        .unwrap();
     let json: Value = serde_json::from_str(&js.to_string_pretty()).expect("JSON");
     let ranges = json.to_string();
     assert!(
@@ -43,6 +44,7 @@ fn a_legacy_true_range_exports_as_this_and_future() {
     let js = ICalendar::parse(SERIES)
         .expect("parses")
         .into_jscalendar::<String, String>()
+        .unwrap()
         .to_string_pretty()
         .replace(r#""THISANDFUTURE""#, r#""TRUE""#);
     let ics = JSCalendar::<String, String>::parse(&js)

@@ -61,7 +61,7 @@ impl<'x, I: JSCalendarId, B: JSCalendarId> JSCalendar<'x, I, B> {
         self.upgrade();
         self.validate()?;
         let Value::Object(mut entries) = self.0 else {
-            unreachable!("validate accepts only an object");
+            return Err(jstype::not_an_object::<CalendarSchema<I, B>>().into());
         };
         let wrapped = matches!(
             entries.get(&Key::Property(JSCalendarProperty::Type)),
@@ -259,7 +259,6 @@ impl ICalendar {
         let mut component =
             ICalendarComponent::new(component_type.unwrap_or(state.default_component_type));
         if parent_component.is_none() {
-            debug_assert!(self.components.is_empty());
             self.components
                 .push(ICalendarComponent::new(ICalendarComponentType::VCalendar));
         }
@@ -323,6 +322,14 @@ impl ICalendar {
                         });
 
                         let mut item_conversions = ConvertedComponent::build(&mut value);
+                        // Kept in case the participant converts to no property or
+                        // component, to be carried as it is.
+                        let component_entries = component.entries.len();
+                        let unaddressed = (!matches!(
+                            value.get(&Key::Property(JSCalendarProperty::CalendarAddress)),
+                            Some(Value::Str(_))
+                        ))
+                        .then(|| value.clone());
                         let mut entry = ICalendarEntry::new(ICalendarProperty::Attendee);
                         let mut participant =
                             ICalendarComponent::new(ICalendarComponentType::Participant);
@@ -660,7 +667,16 @@ impl ICalendar {
                             }
                         }
 
-                        debug_assert!(has_component || !entry.values.is_empty());
+                        // Without a "calendarAddress" there is no ATTENDEE, and without
+                        // properties of its own no PARTICIPANT.
+                        if !has_component && let Some(unaddressed) = unaddressed {
+                            component.entries.truncate(component_entries);
+                            component.insert_jsprop(
+                                &[property.to_string().as_ref(), name.to_string().as_ref()],
+                                Value::Object(unaddressed),
+                            );
+                            continue;
+                        }
 
                         /*
                          The Participant object converts to an ATTENDEE property and PARTICIPANT
@@ -2043,7 +2059,9 @@ impl ICalendar {
             parent_component.component_ids.push(id);
             id
         } else {
-            self.components[0] = component;
+            if let Some(root) = self.components.first_mut() {
+                *root = component;
+            }
             0
         };
         record(sources, id, state.pointer);

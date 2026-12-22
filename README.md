@@ -160,7 +160,7 @@ let vcard = JSContact::<String, String>::parse(input).unwrap().into_vcard().unwr
 To convert a vCard to a JSContact, use the `VCard::into_jscontact` method:
 
 ```rust
-let jscontact = VCard::parse(&input).unwrap().into_jscontact::<String, String>().unwrap();
+let jscontact = VCard::parse(&input).unwrap().into_jscontact::<String, String>();
 ```
 
 ### Generating iCalendar and vCard

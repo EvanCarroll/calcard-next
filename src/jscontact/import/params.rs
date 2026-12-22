@@ -265,10 +265,9 @@ impl<I: JSContactId, B: JSContactId> VCardParams<I, B> {
             let mut obj = Map::from(Vec::with_capacity(self.0.len()));
 
             for (param, value) in self.0 {
-                let value = if value.len() > 1 {
-                    Value::Array(value)
-                } else {
-                    value.into_iter().next().unwrap()
+                let value = match <[_; 1]>::try_from(value) {
+                    Ok([value]) => value,
+                    Err(values) => Value::Array(values),
                 };
                 obj.insert_unchecked(Key::Owned(param.into_string().to_ascii_lowercase()), value);
             }

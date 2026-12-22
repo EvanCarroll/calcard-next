@@ -6,6 +6,19 @@
 #![doc = include_str!("../README.md")]
 #![deny(rust_2018_idioms)]
 #![forbid(unsafe_code)]
+// Input must never make the library panic: return an error, or write the code
+// so that the case cannot occur.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::expect_used,
+        clippy::panic,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable,
+        clippy::unwrap_used
+    )
+)]
 use common::tokenizer::{StopChar, Token};
 use diagnostic::{Diagnostic, DiagnosticKind, Location};
 use icalendar::{ICalendar, ICalendarComponentType};

@@ -14,12 +14,10 @@ use std::{borrow::Cow, iter::Peekable, slice::Iter, str::FromStr};
 
 impl<'x> Parser<'x> {
     pub(crate) fn raw_token(&mut self) -> Option<Cow<'x, str>> {
-        self.token_buf
-            .first()
-            .and_then(|first| {
-                self.input
-                    .get(first.start..=self.token_buf.last().unwrap().end)
-            })
+        let first = self.token_buf.first()?;
+        let last = self.token_buf.last()?;
+        self.input
+            .get(first.start..=last.end)
             .and_then(|v| std::str::from_utf8(v).ok())
             .map(unfold)
     }

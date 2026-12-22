@@ -13,8 +13,8 @@ use crate::{
         export::{
             State,
             props::{
-                build_path, convert_anniversary, convert_types, convert_value, find_text_param,
-                map_kind,
+                build_path, component_value, convert_anniversary, convert_types, convert_value,
+                find_text_param, map_kind,
             },
         },
         validate::ContactSchema,
@@ -91,7 +91,7 @@ where
 
         let mut state = State::<I, B>::default();
         let Value::Object(root) = self.0 else {
-            unreachable!("validate accepts only an object");
+            return Err(jstype::not_an_object::<ContactSchema<I, B>>().into());
         };
         let mut properties = root.into_vec();
         let mut localized_properties: HashMap<String, Vec<_>> = HashMap::new();
@@ -263,8 +263,7 @@ where
                                     JSContactProperty::Language => VCardProperty::Language,
                                     JSContactProperty::ProdId => VCardProperty::Prodid,
                                     JSContactProperty::Created => VCardProperty::Created,
-                                    JSContactProperty::Updated => VCardProperty::Rev,
-                                    _ => unreachable!(),
+                                    _ => VCardProperty::Rev,
                                 };
                                 state.insert_vcard(
                                     &[property],
@@ -408,31 +407,31 @@ where
                                                     Key::Property(JSContactProperty::Full)
                                                         if vcard_place_property.is_some() =>
                                                     {
-                                                        if let Some(text) = value.into_string() {
+                                                        if let Some(text) = value.into_string()
+                                                            && let Some(place_name) =
+                                                                vcard_place_property.take()
+                                                        {
                                                             place = Some(
-                                                                VCardEntry::new(
-                                                                    vcard_place_property
-                                                                        .take()
-                                                                        .unwrap(),
-                                                                )
-                                                                .with_value(text.into_owned()),
+                                                                VCardEntry::new(place_name)
+                                                                    .with_value(text.into_owned()),
                                                             );
                                                         }
                                                     }
                                                     Key::Property(
                                                         JSContactProperty::Coordinates,
                                                     ) if vcard_place_property.is_some() => {
-                                                        if let Some(text) = value.into_string() {
+                                                        if let Some(text) = value.into_string()
+                                                            && let Some(place_name) =
+                                                                vcard_place_property.take()
+                                                        {
                                                             place = Some(
-                                                                VCardEntry::new(
-                                                                    vcard_place_property
-                                                                        .take()
-                                                                        .unwrap(),
-                                                                )
-                                                                .with_value(text.into_owned())
-                                                                .with_param(VCardParameter::value(
-                                                                    VCardValueType::Uri,
-                                                                )),
+                                                                VCardEntry::new(place_name)
+                                                                    .with_value(text.into_owned())
+                                                                    .with_param(
+                                                                        VCardParameter::value(
+                                                                            VCardValueType::Uri,
+                                                                        ),
+                                                                    ),
                                                             );
                                                         }
                                                     }
@@ -758,24 +757,7 @@ where
                                 &[JSContactProperty::Name, JSContactProperty::Components],
                                 VCardEntry::new(VCardProperty::N)
                                     .with_params(params)
-                                    .with_values(
-                                        parts
-                                            .into_iter()
-                                            .map(|v| {
-                                                if let Some(v) = v {
-                                                    if v.len() > 1 {
-                                                        VCardValue::Component(v)
-                                                    } else {
-                                                        VCardValue::Text(
-                                                            v.into_iter().next().unwrap(),
-                                                        )
-                                                    }
-                                                } else {
-                                                    VCardValue::Text(Default::default())
-                                                }
-                                            })
-                                            .collect(),
-                                    ),
+                                    .with_values(parts.into_iter().map(component_value).collect()),
                             );
                         }
                     }
@@ -1224,22 +1206,7 @@ where
                                     VCardEntry::new(VCardProperty::Adr)
                                         .with_params(params)
                                         .with_values(
-                                            parts
-                                                .into_iter()
-                                                .map(|v| {
-                                                    if let Some(v) = v {
-                                                        if v.len() > 1 {
-                                                            VCardValue::Component(v)
-                                                        } else {
-                                                            VCardValue::Text(
-                                                                v.into_iter().next().unwrap(),
-                                                            )
-                                                        }
-                                                    } else {
-                                                        VCardValue::Text(Default::default())
-                                                    }
-                                                })
-                                                .collect(),
+                                            parts.into_iter().map(component_value).collect(),
                                         ),
                                 );
                             }
@@ -1760,8 +1727,7 @@ where
                         let vcard_property = match property {
                             JSContactProperty::SchedulingAddresses => VCardProperty::Caladruri,
                             JSContactProperty::CryptoKeys => VCardProperty::Key,
-                            JSContactProperty::Links => VCardProperty::Url,
-                            _ => unreachable!(),
+                            _ => VCardProperty::Url,
                         };
 
                         for (name, value) in value.into_expanded_object() {

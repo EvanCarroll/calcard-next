@@ -9,6 +9,22 @@
 
 use jmap_tools::{Element, JsonPointer, JsonPointerHandler, JsonPointerItem, Map, Property, Value};
 
+/// Runs `f` on the object in `value`. A value that is not an object is
+/// replaced with an empty one first.
+pub(crate) fn with_object<'x, P: Property, E: Element, R>(
+    value: &mut Value<'x, P, E>,
+    f: impl FnOnce(&mut Map<'x, P, E>) -> R,
+) -> R {
+    if let Value::Object(object) = value {
+        f(object)
+    } else {
+        let mut object = Map::from(Vec::new());
+        let result = f(&mut object);
+        *value = Value::Object(object);
+        result
+    }
+}
+
 /// Sets `value` at `pointer` in `target`, first creating each object on the
 /// way that does not exist yet.
 ///

@@ -59,7 +59,8 @@ fn a_single_recurrence_rule_expands() {
 fn a_round_trip_gives_the_2_0_form() {
     let back = ICalendar::parse(to_icalendar(MONTHLY_V1).to_string())
         .expect("parses")
-        .into_jscalendar::<String, String>();
+        .into_jscalendar::<String, String>()
+        .unwrap();
     let json: Value = serde_json::from_str(&back.to_string_pretty()).expect("JSON");
     assert_eq!(json["version"], "2.0");
     let entry = &json["entries"][0];

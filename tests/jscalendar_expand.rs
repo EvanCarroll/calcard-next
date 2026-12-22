@@ -305,7 +305,11 @@ fn corpus() -> Vec<(String, Value)> {
         } else {
             calcard_next::icalendar::ICalendar::parse(&text)
                 .ok()
-                .map(|ical| ical.into_jscalendar::<String, String>().to_string_pretty())
+                .map(|ical| {
+                    ical.into_jscalendar::<String, String>()
+                        .unwrap()
+                        .to_string_pretty()
+                })
                 .and_then(|json| serde_json::from_str(&json).ok())
         };
         if let Some(json) = json {
@@ -391,6 +395,7 @@ fn this_and_future_is_icalendar_only() {
     let json = calcard_next::icalendar::ICalendar::parse(&ics)
         .unwrap()
         .into_jscalendar::<String, String>()
+        .unwrap()
         .to_string_pretty();
     let calendar = JSCalendar::<String, String>::parse(&json).unwrap();
     let found = calendar

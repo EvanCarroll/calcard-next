@@ -56,29 +56,36 @@ impl ICalendar {
         }
     }
 
+    /// Copies the VTIMEZONE components of `other` into the topmost component
+    /// of this calendar. Does nothing if this calendar has no components.
     pub fn copy_timezones(&mut self, other: &ICalendar) {
-        for component in &other.components {
-            if component.component_type == ICalendarComponentType::VTimezone {
-                let tz_component_id = self.components.len();
-                self.components[0]
-                    .component_ids
-                    .insert(1, tz_component_id as u32);
-                self.components.push(ICalendarComponent {
-                    component_type: ICalendarComponentType::VTimezone,
-                    entries: component.entries.clone(),
-                    component_ids: vec![],
-                });
-                for component_id in &component.component_ids {
-                    let item_id = self.components.len() as u32;
-                    let item = &other.components[*component_id as usize];
-                    self.components.push(ICalendarComponent {
-                        component_type: item.component_type.clone(),
-                        entries: item.entries.clone(),
-                        component_ids: vec![],
-                    });
-                    self.components[tz_component_id].component_ids.push(item_id);
-                }
+        for timezone in &other.components {
+            if timezone.component_type != ICalendarComponentType::VTimezone {
+                continue;
             }
+            let timezone_id = self.components.len() as u32;
+            let Some(root) = self.components.first_mut() else {
+                return;
+            };
+            let position = root.component_ids.len().min(1);
+            root.component_ids.insert(position, timezone_id);
+
+            let observances = timezone
+                .component_ids
+                .iter()
+                .filter_map(|&id| other.components.get(id as usize))
+                .map(|item| ICalendarComponent {
+                    component_type: item.component_type.clone(),
+                    entries: item.entries.clone(),
+                    component_ids: vec![],
+                })
+                .collect::<Vec<_>>();
+            self.components.push(ICalendarComponent {
+                component_type: ICalendarComponentType::VTimezone,
+                entries: timezone.entries.clone(),
+                component_ids: (timezone_id + 1..).take(observances.len()).collect(),
+            });
+            self.components.extend(observances);
         }
     }
 }

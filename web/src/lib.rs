@@ -100,7 +100,10 @@ fn do_convert(input: &str) -> ConvertResult {
         match Parser::new(source).entry() {
             Entry::ICalendar(icalendar) => {
                 let occurrences = expand(icalendar.expand_dates(Tz::Floating, 25));
-                let jscalendar = icalendar.into_jscalendar::<String, String>();
+                let jscalendar = match icalendar.into_jscalendar::<String, String>() {
+                    Ok(jscalendar) => jscalendar,
+                    Err(err) => return ConvertResult::error(format!("{BUG} ({err})")),
+                };
                 let conversion = jscalendar.to_string_pretty();
                 match jscalendar.into_icalendar() {
                     Ok(roundtrip) => ConvertResult::ok(
@@ -149,9 +152,10 @@ fn do_convert(input: &str) -> ConvertResult {
                     Ok(icalendar) => {
                         let conversion = icalendar.to_string();
                         let occurrences = expand(icalendar.expand_dates(Tz::Floating, 25));
-                        let roundtrip = icalendar
-                            .into_jscalendar::<String, String>()
-                            .to_string_pretty();
+                        let roundtrip = match icalendar.into_jscalendar::<String, String>() {
+                            Ok(jscalendar) => jscalendar.to_string_pretty(),
+                            Err(err) => return ConvertResult::error(format!("{BUG} ({err})")),
+                        };
                         ConvertResult::ok(
                             "JSCalendar",
                             "iCalendar",

@@ -126,7 +126,8 @@ fn a_gap_start_keeps_its_wall_time_through_jscalendar() {
         END:VCALENDAR\r\n";
     let js = ICalendar::parse(ics)
         .expect("parses")
-        .into_jscalendar::<String, String>();
+        .into_jscalendar::<String, String>()
+        .unwrap();
     let json: serde_json::Value = serde_json::from_str(&js.to_string_pretty()).unwrap();
     let entry = &json["entries"][0];
     assert_eq!(entry["start"], "2024-03-10T02:30:00", "{entry:#}");

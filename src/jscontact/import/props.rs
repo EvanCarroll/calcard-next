@@ -5,7 +5,7 @@
  */
 
 use crate::{
-    common::{IanaString, IanaType},
+    common::{IanaString, IanaType, jsprop::with_object},
     jscontact::{
         JSContact, JSContactId, JSContactProperty, JSContactType, JSContactValue,
         import::{
@@ -106,8 +106,10 @@ where
                     })
                     .count()
         {
-            if max_count == min_count {
-                lang = language_first_found.unwrap().to_ascii_lowercase();
+            if max_count == min_count
+                && let Some(first) = language_first_found
+            {
+                lang = first.to_string();
             }
 
             let lang = lang.to_ascii_lowercase();
@@ -191,7 +193,7 @@ where
 
             // Locate the address to patch or reset language
             if let Some(language) = params.language() {
-                if let Some(patch) = prop_id
+                if let Some(object) = prop_id
                     .as_deref()
                     .filter(|prop_id| self.has_prop_id(&entry.entry.name, prop_id))
                     .or_else(|| {
@@ -204,22 +206,17 @@ where
                     .map(|prop_id| {
                         if let Some(sub_property) = sub_property.as_ref() {
                             format!(
-                                "{}/{}/{}/{}",
+                                "{}/{}/{}",
                                 top_property_name.to_cow().as_ref(),
                                 sub_property.to_cow().as_ref(),
                                 prop_id,
-                                value_property_name.to_cow().as_ref()
                             )
                         } else {
-                            format!(
-                                "{}/{}/{}",
-                                top_property_name.to_cow().as_ref(),
-                                prop_id,
-                                value_property_name.to_cow().as_ref()
-                            )
+                            format!("{}/{}", top_property_name.to_cow().as_ref(), prop_id)
                         }
                     })
                 {
+                    let patch = format!("{object}/{}", value_property_name.to_cow().as_ref());
                     entry.set_converted_to::<I>(&[
                         JSContactProperty::Localizations::<I>.to_cow().as_ref(),
                         language.as_str(),
@@ -227,13 +224,9 @@ where
                     ]);
 
                     let localizations = self.localizations.entry(language).or_default();
-                    let mut base_path = None;
 
                     for (prop, value) in params.into_iter(&entry.entry.name) {
-                        let base_path = base_path.get_or_insert_with(|| {
-                            patch.rsplit_once('/').map(|(base, _)| base).unwrap()
-                        });
-                        localizations.push((format!("{}/{}", base_path, prop.to_string()), value));
+                        localizations.push((format!("{object}/{}", prop.to_string()), value));
                     }
 
                     localizations.push((patch, value));
@@ -243,18 +236,20 @@ where
                 }
             }
 
-            let mut entries = self.get_mut_object_or_insert(top_property_name.clone());
-            if let Some(sub_property) = sub_property.clone() {
-                entries = entries
-                    .insert_or_get_mut(sub_property, Value::Object(Map::from(vec![])))
-                    .as_object_mut()
-                    .unwrap();
-            }
-
             let mut obj = vec![(Key::Property(value_property_name.clone()), value)];
             obj.extend(extra_properties);
             obj.extend(params.into_iter(&entry.entry.name));
-            let prop_id = entries.insert_named(prop_id, Value::Object(Map::from(obj)));
+            let obj = Value::Object(Map::from(obj));
+            let prop_id = self.with_object(top_property_name.clone(), |entries| {
+                if let Some(sub_property) = sub_property.clone() {
+                    with_object(
+                        entries.insert_or_get_mut(sub_property, Value::new_object()),
+                        |entries| entries.insert_named(prop_id, obj),
+                    )
+                } else {
+                    entries.insert_named(prop_id, obj)
+                }
+            });
 
             if let Some(sub_property) = sub_property {
                 entry.set_converted_to::<I>(&[
@@ -432,16 +427,20 @@ where
         p
     }
 
+    /// Runs `f` on the object in the property `key`, which is created if it
+    /// does not exist.
     #[inline]
-    pub(super) fn get_mut_object_or_insert(
+    pub(super) fn with_object<R>(
         &mut self,
         key: JSContactProperty<I>,
-    ) -> &mut Map<'static, JSContactProperty<I>, JSContactValue<I, B>> {
-        self.entries
-            .entry(Key::Property(key))
-            .or_insert_with(|| Value::Object(Map::from(Vec::new())))
-            .as_object_mut()
-            .unwrap()
+        f: impl FnOnce(&mut Map<'static, JSContactProperty<I>, JSContactValue<I, B>>) -> R,
+    ) -> R {
+        with_object(
+            self.entries
+                .entry(Key::Property(key))
+                .or_insert_with(Value::new_object),
+            f,
+        )
     }
 
     #[inline]
@@ -487,20 +486,14 @@ where
 
                 entry.jcal_parameters(&mut params, &mut value_type);
 
-                let values = if entry.entry.values.len() == 1 {
-                    entry
-                        .entry
-                        .values
-                        .into_iter()
-                        .next()
-                        .unwrap()
-                        .into_jscontact_value(value_type.as_ref())
-                } else {
-                    let mut values = Vec::with_capacity(entry.entry.values.len());
-                    for value in entry.entry.values {
-                        values.push(value.into_jscontact_value(value_type.as_ref()));
-                    }
-                    Value::Array(values)
+                let values = match <[_; 1]>::try_from(entry.entry.values) {
+                    Ok([value]) => value.into_jscontact_value(value_type.as_ref()),
+                    Err(values) => Value::Array(
+                        values
+                            .into_iter()
+                            .map(|value| value.into_jscontact_value(value_type.as_ref()))
+                            .collect(),
+                    ),
                 };
                 self.vcard_properties.push(Value::Array(vec![
                     Value::Str(entry.entry.name.as_str().to_ascii_lowercase().into()),

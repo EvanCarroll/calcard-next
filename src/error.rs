@@ -6,6 +6,9 @@
 
 //! Error types.
 
+use crate::{common::IanaString, icalendar::ICalendarFrequency};
+use std::borrow::Cow;
+
 /// Why a JSCalendar PatchObject could not be applied (RFC 8984, Section 1.4.9;
 /// draft-ietf-calext-jscalendarbis, Section 1.5.9).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -77,8 +80,8 @@ pub enum ParseError {
     Type(#[from] TypeError),
 }
 
-/// Why JSContact or JSCalendar data could not be converted to vCard or
-/// iCalendar.
+/// Why data could not be converted between iCalendar and JSCalendar, or from
+/// JSContact to vCard.
 #[cfg(feature = "jmap")]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -86,6 +89,11 @@ pub enum ConvertError {
     /// An object's `@type` does not fit its position.
     #[error(transparent)]
     Type(#[from] TypeError),
+    /// The calendar has no component with this index, although another
+    /// component's `component_ids` lists it, or it is the topmost one (0).
+    /// The parser never returns such a calendar.
+    #[error("the calendar has no component {0}")]
+    MissingComponent(u32),
 }
 
 /// Why an entry, or one of its instances, could not be expanded by
@@ -95,8 +103,8 @@ pub enum ConvertError {
 #[non_exhaustive]
 pub enum ExpandError {
     /// The dates or recurrence rule of the entry are invalid.
-    #[error("{0}")]
-    Calendar(crate::icalendar::dates::CalendarErrorType),
+    #[error(transparent)]
+    Calendar(#[from] CalendarErrorType),
     /// The patch in `recurrenceOverrides` could not be applied; the instance
     /// is returned without it.
     #[error(transparent)]
@@ -106,9 +114,97 @@ pub enum ExpandError {
     Type(#[from] TypeError),
 }
 
-#[cfg(feature = "jmap")]
-impl From<crate::icalendar::dates::CalendarErrorType> for ExpandError {
-    fn from(error: crate::icalendar::dates::CalendarErrorType) -> Self {
-        ExpandError::Calendar(error)
+/// A component that could not be expanded into its instances.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("component {comp_id}: {error}")]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct CalendarError {
+    pub comp_id: u32,
+    #[source]
+    pub error: CalendarErrorType,
+}
+
+/// Why a component could not be expanded into its instances.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub enum CalendarErrorType {
+    #[error("Missing DTSTART property")]
+    MissingDtStart,
+    #[error("Invalid DTSTART property")]
+    InvalidDtStart,
+    #[error("Invalid DTEND property")]
+    InvalidDtEnd,
+    #[error("Invalid DURATION property")]
+    InvalidDuration,
+    #[error("RRule error: {0}")]
+    RRule(#[from] RRuleError),
+}
+
+/// Why a recurrence rule could not be expanded.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub enum RRuleError {
+    #[error(transparent)]
+    ValidationError(#[from] ValidationError),
+    #[error("Iteration error: {0}")]
+    IterError(String),
+}
+
+impl RRuleError {
+    pub fn new_iter_err<S: AsRef<str>>(msg: S) -> Self {
+        Self::IterError(msg.as_ref().to_owned())
     }
+}
+
+/// Why a recurrence rule is not valid.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub enum ValidationError {
+    #[error("BYSETPOS without BYxxx rule is not allowed")]
+    BySetPosWithoutByRule,
+    #[error("Invalid value `{value}` for field `{field}`")]
+    InvalidFieldValue { field: String, value: String },
+    #[error(
+        "Invalid value `{value}` for field `{field}`, start index `{start_idx}` and end index `{end_idx}`"
+    )]
+    InvalidFieldValueRange {
+        field: String,
+        value: String,
+        start_idx: String,
+        end_idx: String,
+    },
+    #[error(
+        "Invalid value `{value}` for field `{field}`, frequency `{}`, start index `{start_idx}` and end index `{end_idx}`",
+        freq.as_str()
+    )]
+    InvalidFieldValueRangeWithFreq {
+        field: String,
+        value: String,
+        freq: ICalendarFrequency,
+        start_idx: String,
+        end_idx: String,
+    },
+    #[error("Invalid BY rule `{by_rule}` with frequency `{}`", freq.as_str())]
+    InvalidByRuleAndFrequency {
+        by_rule: String,
+        freq: ICalendarFrequency,
+    },
+    #[error("Until date `{until}` is before the start date `{dt_start}`")]
+    UntilBeforeStart { until: String, dt_start: String },
+    #[error("Interval of {0} is too big. The maximum interval is 32767.")]
+    TooBigInterval(u16),
+    #[error("Start year {0} is out of range")]
+    StartYearOutOfRange(i32),
+    #[error("Unable to generate timeset")]
+    UnableToGenerateTimeset,
+    #[error("BYEASTER cannot be used with BYxxx rules")]
+    InvalidByRuleWithByEaster,
+    #[error(
+        "DTSTART timezone `{dt_start_tz}` does not match UNTIL timezone `{until_tz}`, expected timezones: {expected:?}"
+    )]
+    DtStartUntilMismatchTimezone {
+        dt_start_tz: Cow<'static, str>,
+        until_tz: Cow<'static, str>,
+        expected: Vec<Cow<'static, str>>,
+    },
 }

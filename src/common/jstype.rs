@@ -516,7 +516,7 @@ pub(crate) fn property_name<S: TypeSchema>(root: S::Type, pointer: &str) -> Stri
         })
         .collect();
     for end in (1..=segments.len()).rev() {
-        let (Segment::Key(last), init) = segments[..end].split_last().unwrap() else {
+        let Some((Segment::Key(last), init)) = segments[..end].split_last() else {
             continue;
         };
         let resolved = match follow::<S>(root, init, any_type) {
@@ -623,6 +623,15 @@ fn mismatch<S: TypeSchema>(typed: &Typed<S::Type>, path: &[String], found: Strin
         pointer: pointer::<S>(path),
         expected: expected::<S>(typed),
         found,
+    }
+}
+
+/// The error for a topmost value that is not an object of one of the types in
+/// `allowed`.
+pub(crate) fn not_an_object<S: TypeSchema>() -> TypeError {
+    TypeError::NotAnObject {
+        pointer: String::new(),
+        expected: expected::<S>(&S::ROOT),
     }
 }
 

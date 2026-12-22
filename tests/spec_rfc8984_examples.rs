@@ -168,7 +168,9 @@ fn entries_by_uid(mut value: Value) -> serde_json::Map<String, Value> {
 fn every_example_round_trips_through_icalendar() {
     for (section, input) in ALL {
         let expected = entries_by_uid(upgraded(input));
-        let back = to_icalendar(input).into_jscalendar::<String, String>();
+        let back = to_icalendar(input)
+            .into_jscalendar::<String, String>()
+            .unwrap();
         let actual = entries_by_uid(serde_json::from_str(&back.to_string_pretty()).expect("JSON"));
         assert_eq!(
             Value::Object(actual),
@@ -252,6 +254,7 @@ fn simple_group() {
     let back: Value = serde_json::from_str(
         &to_icalendar(SIMPLE_GROUP)
             .into_jscalendar::<String, String>()
+            .unwrap()
             .to_string_pretty(),
     )
     .expect("JSON");
@@ -392,6 +395,7 @@ fn multiple_locations_and_localization() {
     let back: Value = serde_json::from_str(
         &to_icalendar(LOCALIZATION)
             .into_jscalendar::<String, String>()
+            .unwrap()
             .to_string_pretty(),
     )
     .expect("JSON");
