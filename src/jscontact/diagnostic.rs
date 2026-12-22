@@ -220,7 +220,7 @@ impl<I: JSContactId, B: JSContactId> JSContact<'_, I, B> {
     /// Nothing is collected unless this is called. An empty report does not
     /// mean the data is valid: mandatory properties and other rules of the
     /// specification are not checked, and `@type` is checked by
-    /// [`JSContact::validate`].
+    /// [`JSContact::new`].
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
         jsdiag::diagnostics::<ContactSchema<I, B>>(&self.0)
     }
@@ -291,7 +291,7 @@ mod tests {
             T::Timestamp,
             T::Title,
         ];
-        let names = include_str!("types.rs")
+        let names = include_str!("names.rs")
             .lines()
             .filter_map(|line| line.trim().strip_prefix('"')?.split('"').next());
         for name in names {
@@ -299,9 +299,9 @@ mod tests {
                 continue;
             };
             let key = Key::Property(property.clone());
-            let parsed = SAMPLES.iter().any(|sample| {
-                JSContactValue::<String, String>::try_parse::<()>(&key, sample).is_some()
-            });
+            let parsed = SAMPLES
+                .iter()
+                .any(|sample| JSContactValue::<String, String>::try_parse(&key, sample).is_some());
             for typ in types {
                 let item = match Schema::shape(typ, &property) {
                     Some(Shape::Item(item) | Shape::Array(item)) => item,

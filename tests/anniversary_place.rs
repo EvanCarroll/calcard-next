@@ -9,7 +9,7 @@
 //! must have a "date" (RFC 9553, Section 2.8.1), so a place without one is
 //! kept as a vCard property.
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::vcard::VCard;
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ fn convert(lines: &str) -> (Value, String) {
         .expect("parses")
         .into_jscontact::<String, String>();
     let json = serde_json::from_str(&contact.to_string_pretty()).expect("JSON");
-    (json, contact.into_vcard().expect("converts").to_string())
+    (json, contact.into_vcard().to_string())
 }
 
 fn has_line(vcard: &str, line: &str) -> bool {

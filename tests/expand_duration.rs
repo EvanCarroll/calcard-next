@@ -77,7 +77,7 @@ fn an_all_day_event_ends_at_the_next_midnight() {
 
 /// The JSCalendar expansion uses the same arithmetic: nominal days, exact
 /// hours.
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[test]
 fn jscalendar_durations() {
     use calcard_next::jscalendar::JSCalendar;

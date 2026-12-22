@@ -4,100 +4,52 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
-use super::{
-    error::ValidationError,
-    rrule::{NWeekday, RRule},
-};
-use crate::{common::timezone::Tz, icalendar::ICalendarFrequency};
-use jiff::ZonedDateTime;
-use std::{borrow::Cow, ops::RangeInclusive};
+use super::rrule::{NWeekday, RRule};
+use crate::{common::IanaString, error::ValidationError, icalendar::ICalendarFrequency};
+use jiff::civil;
+use std::ops::RangeInclusive;
 
-pub(crate) static MONTH_RANGE: RangeInclusive<u8> = 1..=12;
 /// The range of years supported by `jiff` civil dates.
-pub(crate) static YEAR_RANGE: RangeInclusive<i32> = -9_999..=9_999;
+pub(crate) const YEAR_RANGE: RangeInclusive<i32> = -9_999..=9_999;
 
-type Validator = &'static dyn Fn(&RRule, &ZonedDateTime) -> Result<(), ValidationError>;
-
-const VALIDATION_PIPELINE: [Validator; 11] = [
-    &validate_until,
-    &validate_by_set_pos,
-    &validate_by_month,
-    &validate_by_month_day,
-    &validate_by_year_day,
-    &validate_by_week_number,
-    &validate_by_weekday,
-    &validate_by_hour,
-    &validate_by_minute,
-    &validate_by_second,
-    &validate_by_easter,
-];
-
-/// Check if rules are valid as defined by the RFC and crate limitations.
-/// It checks all values in the [`RRule`] and makes sure that they are in
-/// the accepted ranges. If the function returns `Ok`, no errors where found.
-///
-/// This check should always be done and just enforces limits set by the standard.
-/// Validation will always be enforced and can not be disabled using feature flags.
-pub(crate) fn validate_rrule_forced(
+/// Checks that the rule is valid as defined by RFC 5545: every value is in
+/// its range, and no part is used with a frequency that does not allow it.
+/// `until` is the rule's UNTIL as a local date-time of the series.
+pub(crate) fn validate_rrule(
     rrule: &RRule,
-    dt_start: &ZonedDateTime,
+    dt_start: civil::DateTime,
+    until: Option<civil::DateTime>,
 ) -> Result<(), ValidationError> {
-    VALIDATION_PIPELINE
-        .into_iter()
-        .try_for_each(|validator| validator(rrule, dt_start))
+    validate_until(dt_start, until)?;
+    validate_by_set_pos(rrule)?;
+    validate_by_month(rrule)?;
+    validate_by_month_day(rrule)?;
+    validate_by_year_day(rrule)?;
+    validate_by_week_number(rrule)?;
+    validate_by_weekday(rrule)?;
+    validate_range_for_vec(&(0..=23), &rrule.by_hour, "BYHOUR")?;
+    validate_range_for_vec(&(0..=59), &rrule.by_minute, "BYMINUTE")?;
+    validate_range_for_vec(&(0..=59), &rrule.by_second, "BYSECOND")
 }
 
 // Until:
-// - Timezones are correctly synced as specified in the RFC
 // - Value should be later than `dt_start`.
-/// A time zone as shown in an error: its name, or else its offset (such as
-/// +05:30) or "Floating".
-fn zone_label(tz: Tz) -> Cow<'static, str> {
-    tz.name().unwrap_or_else(|| Cow::Owned(tz.to_string()))
-}
-
-fn validate_until(rrule: &RRule, dt_start: &ZonedDateTime) -> Result<(), ValidationError> {
-    match &rrule.until {
-        Some(until) => {
-            let dt_start_tz = Tz::from(dt_start.time_zone());
-            let until_tz = Tz::from(until.time_zone());
-            match dt_start_tz {
-                Tz::Tz(_) => {
-                    if until_tz != Tz::UTC {
-                        return Err(ValidationError::DtStartUntilMismatchTimezone {
-                            dt_start_tz: zone_label(dt_start_tz),
-                            until_tz: zone_label(until_tz),
-                            expected: vec!["UTC".into()],
-                        });
-                    }
-                }
-                v => {
-                    let allowed_timezones = vec![v, Tz::UTC];
-                    if !allowed_timezones.contains(&until_tz) {
-                        return Err(ValidationError::DtStartUntilMismatchTimezone {
-                            dt_start_tz: zone_label(dt_start_tz),
-                            until_tz: zone_label(until_tz),
-                            expected: allowed_timezones.into_iter().map(zone_label).collect(),
-                        });
-                    }
-                }
-            }
-
-            if until < dt_start {
-                return Err(ValidationError::UntilBeforeStart {
-                    until: to_rfc3339(until),
-                    dt_start: to_rfc3339(dt_start),
-                });
-            }
-            Ok(())
-        }
+fn validate_until(
+    dt_start: civil::DateTime,
+    until: Option<civil::DateTime>,
+) -> Result<(), ValidationError> {
+    match until {
+        Some(until) if until < dt_start => Err(ValidationError::UntilBeforeStart {
+            until: local_date_time(until),
+            dt_start: local_date_time(dt_start),
+        }),
         _ => Ok(()),
     }
 }
 
 // By_set_pos:
 // - Can be a value from -366 to -1 and 1 to 366 depending on `freq`
-fn validate_by_set_pos(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), ValidationError> {
+fn validate_by_set_pos(rrule: &RRule) -> Result<(), ValidationError> {
     validate_not_equal_for_vec(&0, &rrule.by_set_pos, "BYSETPOS")?;
     let range = match rrule.freq {
         ICalendarFrequency::Yearly | ICalendarFrequency::Daily => -366..=366, // TODO is the daily range correct?
@@ -106,7 +58,7 @@ fn validate_by_set_pos(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), V
         ICalendarFrequency::Hourly => -24..=24,
         ICalendarFrequency::Minutely | ICalendarFrequency::Secondly => -60..=60,
     };
-    if let Err(value) = validate_range_for_vec_error(&range, &rrule.by_set_pos) {
+    if let Some(value) = rrule.by_set_pos.iter().find(|pos| !range.contains(*pos)) {
         return Err(ValidationError::InvalidFieldValueRangeWithFreq {
             field: "BYSETPOS".into(),
             value: value.to_string(),
@@ -117,7 +69,6 @@ fn validate_by_set_pos(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), V
     }
     // - It MUST only be used in conjunction with another BYxxx rule part.
     if !rrule.by_set_pos.is_empty()
-        && rrule.by_easter.is_none()
         && rrule.by_hour.is_empty()
         && rrule.by_minute.is_empty()
         && rrule.by_second.is_empty()
@@ -134,9 +85,9 @@ fn validate_by_set_pos(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), V
 
 // By_month:
 // - Can be a value from 1 to 12.
-fn validate_by_month(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), ValidationError> {
+fn validate_by_month(rrule: &RRule) -> Result<(), ValidationError> {
     for item in &rrule.by_month {
-        if !MONTH_RANGE.contains(&item.month()) {
+        if !(1..=12).contains(&item.month()) {
             return Err(ValidationError::InvalidFieldValueRange {
                 field: "BYMONTH".to_string(),
                 value: item.to_string(),
@@ -150,155 +101,108 @@ fn validate_by_month(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), Val
 
 // By_month_day:
 // - Can be a value from -31 to -1 and 1 to 31.
-fn validate_by_month_day(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), ValidationError> {
+fn validate_by_month_day(rrule: &RRule) -> Result<(), ValidationError> {
     validate_not_equal_for_vec(&0, &rrule.by_month_day, "BYMONTHDAY")?;
     validate_range_for_vec(&(-31..=31), &rrule.by_month_day, "BYMONTHDAY")?;
     // - MUST NOT be specified when the FREQ rule part is set to WEEKLY.
-    //   Validated below
-    if !rrule.by_month_day.is_empty() {
-        let valid = rrule.freq != ICalendarFrequency::Weekly;
-        if !valid {
-            return Err(ValidationError::InvalidByRuleAndFrequency {
-                by_rule: "BYMONTHDAY".into(),
-                freq: rrule.freq,
-            });
-        }
+    if !rrule.by_month_day.is_empty() && rrule.freq == ICalendarFrequency::Weekly {
+        return Err(ValidationError::InvalidByRuleAndFrequency {
+            by_rule: "BYMONTHDAY".into(),
+            freq: rrule.freq,
+        });
     }
     Ok(())
 }
 
 // By_year_day:
 // - Can be a value from -366 to -1 and 1 to 366.
-fn validate_by_year_day(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), ValidationError> {
+fn validate_by_year_day(rrule: &RRule) -> Result<(), ValidationError> {
     validate_not_equal_for_vec(&0, &rrule.by_year_day, "BYYEARDAY")?;
     validate_range_for_vec(&(-366..=366), &rrule.by_year_day, "BYYEARDAY")?;
     // - MUST NOT be specified when the FREQ rule part is set to DAILY, WEEKLY, or MONTHLY.
-    //   Validated below
-    if !rrule.by_year_day.is_empty() {
-        let valid = !matches!(
+    if !rrule.by_year_day.is_empty()
+        && matches!(
             rrule.freq,
             ICalendarFrequency::Monthly | ICalendarFrequency::Weekly | ICalendarFrequency::Daily
-        );
-        if !valid {
-            return Err(ValidationError::InvalidByRuleAndFrequency {
-                by_rule: "BYYEARDAY".into(),
-                freq: rrule.freq,
-            });
-        }
+        )
+    {
+        return Err(ValidationError::InvalidByRuleAndFrequency {
+            by_rule: "BYYEARDAY".into(),
+            freq: rrule.freq,
+        });
     }
     Ok(())
 }
+
 // By_week_no:
 // - Can be a value from -53 to -1 and 1 to 53.
-fn validate_by_week_number(
-    rrule: &RRule,
-    _dt_start: &ZonedDateTime,
-) -> Result<(), ValidationError> {
+fn validate_by_week_number(rrule: &RRule) -> Result<(), ValidationError> {
     validate_not_equal_for_vec(&0, &rrule.by_week_no, "BYWEEKNO")?;
     validate_range_for_vec(&(-53..=53), &rrule.by_week_no, "BYWEEKNO")?;
     // - MUST NOT be used when the FREQ rule part is set to anything other than YEARLY.
-    //   Validated below
-    if !rrule.by_week_no.is_empty() {
-        let valid = rrule.freq == ICalendarFrequency::Yearly;
-        if !valid {
-            return Err(ValidationError::InvalidByRuleAndFrequency {
-                by_rule: "BYWEEKNO".into(),
-                freq: rrule.freq,
-            });
-        }
+    if !rrule.by_week_no.is_empty() && rrule.freq != ICalendarFrequency::Yearly {
+        return Err(ValidationError::InvalidByRuleAndFrequency {
+            by_rule: "BYWEEKNO".into(),
+            freq: rrule.freq,
+        });
     }
     Ok(())
 }
 
 // By_weekday:
-// - Check if value for `Nth` is within range.
-//   The Range depends on frequency and can only happen weekly, so `/7` from normal count.
-fn validate_by_weekday(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), ValidationError> {
-    let range = match rrule.freq {
-        ICalendarFrequency::Yearly | ICalendarFrequency::Daily => (-366 / 7)..=(366 / 7 + 1), // TODO is the daily range correct?
-        ICalendarFrequency::Monthly => (-31 / 7)..=(31 / 7 + 1),
-        ICalendarFrequency::Weekly => (-53 / 7)..=(53 / 7 + 1),
-        ICalendarFrequency::Hourly => (-24 / 7)..=(24 / 7 + 1),
-        ICalendarFrequency::Minutely | ICalendarFrequency::Secondly => (-60 / 7)..=(60 / 7 + 1),
-    };
+// - A value with an ordinal (`Nth`) MUST NOT be used when the FREQ rule part
+//   is not set to MONTHLY or YEARLY, nor when it is set to YEARLY and the
+//   BYWEEKNO rule part is specified.
+// - The ordinal must be within the weeks of the month or year.
+fn validate_by_weekday(rrule: &RRule) -> Result<(), ValidationError> {
     for item in &rrule.by_weekday {
-        if let NWeekday::Nth(number, _weekday) = item {
-            // If value not in range = error
-            if !range.contains(number) {
-                return Err(ValidationError::InvalidFieldValueRangeWithFreq {
-                    field: "BYDAY".into(),
-                    value: number.to_string(),
-                    freq: rrule.freq,
-                    start_idx: range.start().to_string(),
-                    end_idx: range.end().to_string(),
-                });
+        let NWeekday::Nth(number, weekday) = item else {
+            continue;
+        };
+        let not_allowed = |with: String| ValidationError::InvalidByDayOrdinal {
+            value: format!("{number}{}", weekday_code(*weekday)),
+            with,
+        };
+        let range = match rrule.freq {
+            ICalendarFrequency::Yearly if !rrule.by_week_no.is_empty() => {
+                return Err(not_allowed("BYWEEKNO".to_string()));
             }
-        }
-    }
-    Ok(())
-}
-
-// By_hour:
-// - Can be a value from 0 to 23.
-fn validate_by_hour(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), ValidationError> {
-    validate_range_for_vec(&(0..=23), &rrule.by_hour, "BYHOUR")
-}
-
-// By_minute:
-// - Can be a value from 0 to 59.
-fn validate_by_minute(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), ValidationError> {
-    validate_range_for_vec(&(0..=59), &rrule.by_minute, "BYMINUTE")
-}
-
-// By_second:
-// - Can be a value from 0 to 59.
-fn validate_by_second(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), ValidationError> {
-    validate_range_for_vec(&(0..=59), &rrule.by_second, "BYSECOND")
-}
-
-fn validate_by_easter(rrule: &RRule, _dt_start: &ZonedDateTime) -> Result<(), ValidationError> {
-    // By_easter:
-    // - Can be a value from -366 to 366.
-    //   Validated below
-    if let Some(by_easter) = &rrule.by_easter {
-        validate_range_for_vec(&(-366..=366), &[*by_easter], "BYEASTER")?;
-    }
-    // - Can only be used on frequency: Yearly, Monthly, Daily
-    //   Validated below
-    if rrule.by_easter.is_some() {
-        let valid = matches!(
-            rrule.freq,
-            ICalendarFrequency::Yearly | ICalendarFrequency::Monthly | ICalendarFrequency::Daily
-        );
-        if !valid {
-            return Err(ValidationError::InvalidByRuleAndFrequency {
-                by_rule: "BYEASTER".into(),
+            // A year has at most 53 of a weekday and a month at most five,
+            // counted from either end.
+            ICalendarFrequency::Yearly => -53..=53,
+            ICalendarFrequency::Monthly => -5..=5,
+            ICalendarFrequency::Weekly
+            | ICalendarFrequency::Daily
+            | ICalendarFrequency::Hourly
+            | ICalendarFrequency::Minutely
+            | ICalendarFrequency::Secondly => {
+                return Err(not_allowed(format!("FREQ={}", rrule.freq.as_str())));
+            }
+        };
+        if !range.contains(number) {
+            return Err(ValidationError::InvalidFieldValueRangeWithFreq {
+                field: "BYDAY".into(),
+                value: number.to_string(),
                 freq: rrule.freq,
+                start_idx: range.start().to_string(),
+                end_idx: range.end().to_string(),
             });
         }
     }
-    // - Can only be used when `by_hour`, `by_minute` and `by_second` are used.
-    //   TODO don't know why this is true, but seems to loop forever otherwise.
-    if rrule.by_easter.is_some()
-        && (rrule.by_hour.is_empty() || rrule.by_minute.is_empty() || rrule.by_second.is_empty())
-    {
-        return Err(ValidationError::InvalidByRuleWithByEaster);
-    }
-
     Ok(())
 }
 
-fn validate_range_for_vec_error<'a, T: PartialOrd>(
-    range: &RangeInclusive<T>,
-    list: &'a [T],
-) -> Result<(), &'a T> {
-    for item in list {
-        // If value not in range = error
-        if !range.contains(item) {
-            return Err(item);
-        }
+/// The weekday as BYDAY writes it.
+fn weekday_code(weekday: civil::Weekday) -> &'static str {
+    match weekday {
+        civil::Weekday::Monday => "MO",
+        civil::Weekday::Tuesday => "TU",
+        civil::Weekday::Wednesday => "WE",
+        civil::Weekday::Thursday => "TH",
+        civil::Weekday::Friday => "FR",
+        civil::Weekday::Saturday => "SA",
+        civil::Weekday::Sunday => "SU",
     }
-    Ok(())
 }
 
 fn validate_range_for_vec<T: PartialOrd + ToString>(
@@ -306,18 +210,15 @@ fn validate_range_for_vec<T: PartialOrd + ToString>(
     list: &[T],
     field: &str,
 ) -> Result<(), ValidationError> {
-    for item in list {
-        // If value not in range = error
-        if !range.contains(item) {
-            return Err(ValidationError::InvalidFieldValueRange {
-                field: field.to_string(),
-                value: item.to_string(),
-                start_idx: range.start().to_string(),
-                end_idx: range.end().to_string(),
-            });
-        }
+    match list.iter().find(|item| !range.contains(item)) {
+        Some(item) => Err(ValidationError::InvalidFieldValueRange {
+            field: field.to_string(),
+            value: item.to_string(),
+            start_idx: range.start().to_string(),
+            end_idx: range.end().to_string(),
+        }),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 fn validate_not_equal_for_vec<T: PartialEq<T> + ToString>(
@@ -334,13 +235,7 @@ fn validate_not_equal_for_vec<T: PartialEq<T> + ToString>(
     Ok(())
 }
 
-/// Formats a date-time as RFC 3339 with a numeric UTC offset, or without one
-/// for a floating (local) date-time, which has no offset. Rules are
-/// validated on the local date-times of the series.
-fn to_rfc3339(dt: &ZonedDateTime) -> String {
-    if dt.time_zone().is_unknown() {
-        dt.strftime("%Y-%m-%dT%H:%M:%S").to_string()
-    } else {
-        dt.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
-    }
+/// Formats a local date-time of the series as RFC 3339 without an offset.
+fn local_date_time(dt: civil::DateTime) -> String {
+    dt.strftime("%Y-%m-%dT%H:%M:%S").to_string()
 }

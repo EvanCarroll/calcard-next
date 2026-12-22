@@ -61,7 +61,7 @@ fn an_offset_is_written_in_utc() {
 }
 
 /// Through JSCalendar, the value keeps its instant.
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[test]
 fn an_offset_survives_jscalendar() {
     for (dtstart, start, utc) in [
@@ -105,7 +105,7 @@ fn an_offset_survives_jscalendar() {
 }
 
 /// A whole-hour offset has an exact name and keeps it.
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[test]
 fn a_whole_hour_offset_keeps_its_etc_zone() {
     let ical = ICalendar::parse(calendar("20240301T100000+0500")).expect("parses");

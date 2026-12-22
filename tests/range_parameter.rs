@@ -8,7 +8,7 @@
 //! (RFC 5545, Section 3.2.13). It must survive a conversion to JSCalendar,
 //! where it is kept as iCalendar metadata, and back.
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{icalendar::ICalendar, jscalendar::JSCalendar};
 use serde_json::Value;

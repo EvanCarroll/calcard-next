@@ -5,10 +5,10 @@
 //! validate" it. An `@type` the position implies is not converted to vCard
 //! (RFC 9555, Appendix A lists it as "not applicable").
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{
-    error::{ConvertError, ParseError, TypeError},
+    error::{ParseError, TypeError},
     icalendar::ICalendar,
     jscalendar::JSCalendar,
     jscontact::JSContact,
@@ -65,7 +65,6 @@ fn vcard_lines(card: Value) -> Vec<String> {
     JSContact::<String, String>::parse(&card.to_string())
         .unwrap()
         .into_vcard()
-        .unwrap()
         .to_string()
         .replace("\r\n ", "")
         .lines()
@@ -185,16 +184,16 @@ fn localized_objects_are_checked_at_their_position() {
 }
 
 #[test]
-fn into_vcard_validates_a_card_built_without_parse() {
-    // The public `Value` field allows building a card that `parse` never saw.
+fn new_validates_a_card_built_without_parse() {
+    // A card that `parse` never saw is checked when it is made of a value,
+    // which is the only other way to make one.
     let json =
         card(json!({ "emails": { "e1": { "@type": "Phone", "address": "a@example.com" } } }))
             .to_string();
-    let contact =
-        JSContact::<String, String>(calcard_next::json::Value::parse_json(&json).unwrap());
+    let value = calcard_next::json::Value::parse_json(&json).unwrap();
     assert_eq!(
-        contact.into_vcard().unwrap_err(),
-        ConvertError::Type(mismatch("emails/e1", "EmailAddress", "\"Phone\""))
+        JSContact::<String, String>::new(value).unwrap_err(),
+        mismatch("emails/e1", "EmailAddress", "\"Phone\"")
     );
 }
 
@@ -303,7 +302,7 @@ fn expand_reports_type_errors() {
     entry.as_object_mut().unwrap().remove("@type");
     let json = json!({ "@type": "Group", "entries": [entry] }).to_string();
     let calendar =
-        JSCalendar::<String, String>(calcard_next::json::Value::parse_json(&json).unwrap());
+        JSCalendar::<String, String>::new(calcard_next::json::Value::parse_json(&json).unwrap());
 
     let start = "2026-01-01T00:00:00Z".parse().unwrap();
     let end = "2026-02-01T00:00:00Z".parse().unwrap();

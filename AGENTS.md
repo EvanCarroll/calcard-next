@@ -32,8 +32,8 @@ parsing, generating and converting iCalendar/JSCalendar and vCard/JSContact.
 Run the tests in each feature configuration:
 
 ```sh
-cargo test                                          # defaults: jmap, legacy-charsets
-cargo test --no-default-features --features jmap    # without legacy-charsets
+cargo test                                          # defaults: js, legacy-charsets
+cargo test --no-default-features --features js      # without legacy-charsets
 cargo test --all-features
 cargo clippy --all-features --all-targets
 ```

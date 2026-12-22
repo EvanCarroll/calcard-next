@@ -87,7 +87,7 @@ fn a_dtstart_and_an_rdate_in_a_gap() {
 }
 
 /// The JSCalendar expansion resolves a start in a gap the same way.
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[test]
 fn a_jscalendar_start_in_a_gap() {
     use calcard_next::jscalendar::JSCalendar;
@@ -115,7 +115,7 @@ fn a_jscalendar_start_in_a_gap() {
 /// A local time in a gap keeps its written wall time through conversions:
 /// the series below runs at 02:30 every day, which on 2024-03-10 means 03:30
 /// EDT. Normalizing DTSTART to 03:30 would move every later day to 03:30.
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[test]
 fn a_gap_start_keeps_its_wall_time_through_jscalendar() {
     let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n\

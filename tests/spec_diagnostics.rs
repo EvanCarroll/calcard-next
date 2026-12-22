@@ -6,13 +6,13 @@
 
 //! Reports of what was kept but not interpreted (issue #7).
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{
     Entry, Parser,
     diagnostic::{Diagnostic, DiagnosticKind as K, Location},
     icalendar::ICalendar,
-    jscalendar::{JSCalendar, import::ConversionOptions},
+    jscalendar::{JSCalendar, import::JSCalendarConversionOptions},
     jscontact::JSContact,
     vcard::VCard,
 };
@@ -287,7 +287,7 @@ fn jscontact_kinds() {
 fn jscontact_not_converted() {
     let card = contact(json!({"@type": "Card", "version": "1.0", "uid": "u",
         "name": {"full": "A"}, "example.com:x": {"y": 1}}));
-    let (_, report) = card.into_vcard_with_report().unwrap();
+    let (_, report) = card.into_vcard_with_report();
     assert_eq!(
         json(&report),
         [d("example.com:x", "example.com:x", K::NotConverted)]
@@ -369,7 +369,7 @@ fn icalendar_not_converted() {
 fn dropped_icalendar_data_is_still_reported() {
     let ical = ical(ICAL);
     let copy = ical.clone();
-    let options = ConversionOptions::default().include_ical_components(false);
+    let options = JSCalendarConversionOptions::default().include_ical_components(false);
     let (js, report) = ical
         .into_jscalendar_with_report::<String, String>(options)
         .unwrap();

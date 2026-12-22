@@ -9,7 +9,7 @@
 //! "Past meetings" (January to November 2026) and the projected December 2026
 //! calendar of the report the feed was built for.
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{
     common::timezone::Tz,

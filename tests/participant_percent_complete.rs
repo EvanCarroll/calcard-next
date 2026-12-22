@@ -7,7 +7,7 @@
 //! The "percentComplete" of a Participant converts to the PERCENT-COMPLETE
 //! of its PARTICIPANT component, and back.
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::jscalendar::JSCalendar;
 use serde_json::{Value, json};

@@ -12,7 +12,7 @@
 //! converted recurrence override" (draft-ietf-calext-jscalendar-icalendar,
 //! Section 2.1.2).
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{
     common::timezone::Tz,

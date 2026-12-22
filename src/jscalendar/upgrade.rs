@@ -17,12 +17,14 @@
 //! do) changes nothing but the version, and upgrading twice is the same as
 //! upgrading once.
 
-use super::{JSCalendar, JSCalendarId, JSCalendarProperty, JSCalendarType, JSCalendarValue};
-use crate::json::{Key, Map, Value};
+use super::{
+    JSCalendar, JSCalendarId, JSCalendarProperty, JSCalendarRelativeTo, JSCalendarType,
+    JSCalendarValue, recurrence::object_type,
+};
+use crate::json::{Element, Key, Property, Value};
 use ahash::AHashMap;
 
-type JSValue<'x, I, B> = Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;
-type JSMap<'x, I, B> = Map<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;
+use super::{JSMap, JSValue};
 
 impl<'x, I: JSCalendarId, B: JSCalendarId> JSCalendar<'x, I, B> {
     /// Upgrades a JSCalendar 1.0 (RFC 8984) Group, Event or Task to 2.0.
@@ -44,32 +46,40 @@ impl<'x, I: JSCalendarId, B: JSCalendarId> JSCalendar<'x, I, B> {
     /// Everything else, including `recurrenceRules` with more than one rule
     /// and `excludedRecurrenceRules`, is kept verbatim. Finally `version` is
     /// set to `"2.0"`. Data that is already 2.0 is not changed.
+    ///
+    /// The `@type` check (see [`JSCalendar::validate`]) of a value that
+    /// passed it runs again only if a rule became `recurrenceRule`, the one
+    /// rewrite that puts an object where its `@type` is checked.
     pub fn upgrade(&mut self) {
-        let Value::Object(root) = &mut self.0 else {
+        let Value::Object(root) = self.value_mut_keeping_types() else {
             return;
         };
         if !is_v1(root) {
             return;
         }
 
+        let mut retyped = false;
         if object_type(root) == Some(JSCalendarType::Group) {
             if let Some(Value::Array(entries)) =
                 root.get_mut(&Key::Property(JSCalendarProperty::Entries))
             {
                 for entry in entries {
                     if let Value::Object(entry) = entry {
-                        upgrade_entry(entry);
+                        retyped |= upgrade_entry(entry);
                     }
                 }
             }
         } else {
-            upgrade_entry(root);
+            retyped = upgrade_entry(root);
         }
 
         root.insert(
             Key::Property(JSCalendarProperty::Version),
             Value::Str("2.0".into()),
         );
+        if retyped {
+            self.invalidate_type_check();
+        }
     }
 }
 
@@ -108,17 +118,13 @@ pub(crate) fn is_obsolete(parent: JSCalendarType, name: &str) -> bool {
     }
 }
 
-fn object_type<I: JSCalendarId, B: JSCalendarId>(obj: &JSMap<'_, I, B>) -> Option<JSCalendarType> {
-    match obj.get(&Key::Property(JSCalendarProperty::Type))? {
-        Value::Element(JSCalendarValue::Type(typ)) => Some(*typ),
-        _ => None,
-    }
-}
-
-fn upgrade_entry<I: JSCalendarId, B: JSCalendarId>(entry: &mut JSMap<'_, I, B>) {
-    upgrade_recurrence_rules(entry);
+/// Upgrades an Event or Task, and returns whether an object moved to a
+/// property whose `@type` is checked. The other rewrites set strings and map
+/// keys, or remove members, none of which the check reads.
+fn upgrade_entry<I: JSCalendarId, B: JSCalendarId>(entry: &mut JSMap<'_, I, B>) -> bool {
+    let retyped = upgrade_recurrence_rules(entry);
     upgrade_reply_to(entry);
-    let addresses = upgrade_participants(entry, &AHashMap::new());
+    let addresses = upgrade_participants(entry, None);
     upgrade_color(entry);
     if object_type(entry) == Some(JSCalendarType::Event) {
         upgrade_location_time_zone(entry);
@@ -130,30 +136,36 @@ fn upgrade_entry<I: JSCalendarId, B: JSCalendarId>(entry: &mut JSMap<'_, I, B>) 
     {
         for (_, patch) in overrides.as_mut_vec() {
             if let Value::Object(patch) = patch {
-                upgrade_participants(patch, &addresses);
+                upgrade_participants(patch, Some(&addresses));
                 upgrade_color(patch);
             }
         }
     }
+    retyped
 }
 
 /// `recurrenceRules: [rule]` → `recurrenceRule: rule` (Appendix A.2.1).
-fn upgrade_recurrence_rules<I: JSCalendarId, B: JSCalendarId>(entry: &mut JSMap<'_, I, B>) {
+/// Returns whether there was a rule to move.
+fn upgrade_recurrence_rules<I: JSCalendarId, B: JSCalendarId>(entry: &mut JSMap<'_, I, B>) -> bool {
     if entry.contains_key(&Key::Property(JSCalendarProperty::RecurrenceRule)) {
-        return;
+        return false;
     }
     let Some(pos) = position(entry, V1_RECURRENCE_RULES[0]) else {
-        return;
+        return false;
     };
     let rule = match &entry.as_vec()[pos].1 {
-        Value::Array(rules) if rules.len() == 1 => {
-            retype(JSCalendarProperty::RecurrenceRule, &rules[0])
-        }
+        Value::Array(rules) if rules.len() == 1 => rules
+            .first()
+            .map(|rule| retype(&Key::Property(JSCalendarProperty::RecurrenceRule), rule)),
         _ => None,
     };
-    if let Some(rule) = rule {
-        entry.as_mut_vec().remove(pos);
-        entry.insert_unchecked(Key::Property(JSCalendarProperty::RecurrenceRule), rule);
+    match rule {
+        Some(rule) => {
+            entry.as_mut_vec().remove(pos);
+            entry.insert_unchecked(Key::Property(JSCalendarProperty::RecurrenceRule), rule);
+            true
+        }
+        None => false,
     }
 }
 
@@ -175,13 +187,14 @@ fn upgrade_reply_to<I: JSCalendarId, B: JSCalendarId>(entry: &mut JSMap<'_, I, B
 
 /// `Participant.sendTo.imip` → `Participant.calendarAddress`, then participant
 /// ids → calendar addresses in `delegatedTo`, `delegatedFrom` and `memberOf`
-/// (Appendix A.2.2.2 and A.2.3). Returns the id → address map, so patches can
-/// resolve ids of the main object's participants.
+/// (Appendix A.2.2.2 and A.2.3). Returns the id → address map of the
+/// participants of `obj`, so patches can resolve ids of the main object's
+/// participants: those are `known` when `obj` is a patch.
 fn upgrade_participants<I: JSCalendarId, B: JSCalendarId>(
     obj: &mut JSMap<'_, I, B>,
-    known: &AHashMap<String, String>,
+    known: Option<&AHashMap<String, String>>,
 ) -> AHashMap<String, String> {
-    let mut addresses = known.clone();
+    let mut addresses = AHashMap::new();
     let Some(Value::Object(participants)) =
         obj.get_mut(&Key::Property(JSCalendarProperty::Participants))
     else {
@@ -206,7 +219,7 @@ fn upgrade_participants<I: JSCalendarId, B: JSCalendarId>(
         if let Some(Value::Str(address)) =
             participant.get(&Key::Property(JSCalendarProperty::CalendarAddress))
         {
-            addresses.insert(id.to_string().into_owned(), address.to_string());
+            addresses.insert(id.to_cow().into_owned(), address.to_string());
         }
     }
 
@@ -221,7 +234,12 @@ fn upgrade_participants<I: JSCalendarId, B: JSCalendarId>(
         ] {
             if let Some(Value::Object(ids)) = participant.get_mut(&Key::Property(property)) {
                 for (key, _) in ids.as_mut_vec() {
-                    if let Some(address) = addresses.get(key.to_string().as_ref()) {
+                    let address = key.with_str(|id| {
+                        addresses
+                            .get(id)
+                            .or_else(|| known.and_then(|known| known.get(id)))
+                    });
+                    if let Some(address) = address {
                         *key = Key::Owned(address.clone());
                     }
                 }
@@ -262,9 +280,14 @@ fn upgrade_location_time_zone<I: JSCalendarId, B: JSCalendarId>(entry: &mut JSMa
         .filter_map(|(_, location)| {
             let location = location.as_object_mut()?;
             let relative_to = location.get(&Key::Property(JSCalendarProperty::RelativeTo))?;
-            let is_end = serde_json::to_value(relative_to)
-                .ok()
-                .is_some_and(|value| value == "end");
+            let is_end = match relative_to {
+                Value::Element(JSCalendarValue::RelativeTo(relative_to)) => {
+                    *relative_to == JSCalendarRelativeTo::End
+                }
+                Value::Element(other) => other.to_cow() == "end",
+                Value::Str(text) => text == "end",
+                _ => false,
+            };
             (is_end
                 && matches!(
                     location.get(&Key::Property(JSCalendarProperty::TimeZone)),
@@ -293,7 +316,7 @@ fn imip_address<I: JSCalendarId, B: JSCalendarId>(
         return None;
     };
     methods.iter().find_map(|(method, address)| match address {
-        Value::Str(address) if method.to_string() == "imip" => {
+        Value::Str(address) if method.to_cow() == "imip" => {
             Some((address.to_string(), methods.len() == 1))
         }
         _ => None,
@@ -304,26 +327,46 @@ fn imip_address<I: JSCalendarId, B: JSCalendarId>(
 fn position<I: JSCalendarId, B: JSCalendarId>(obj: &JSMap<'_, I, B>, name: &str) -> Option<usize> {
     obj.as_vec()
         .iter()
-        .position(|(key, _)| !matches!(key, Key::Property(_)) && key.to_string() == name)
+        .position(|(key, _)| !matches!(key, Key::Property(_)) && key.to_cow() == name)
 }
 
-/// Parses `value` again as the value of `property`, so that it gets the types
-/// the 2.0 property has (e.g. a `frequency` enum instead of a string).
+/// `value` as the value of the member `key`, with the types that member has
+/// (e.g. a `frequency` enum instead of a string): what parsing its JSON as
+/// that member gives.
 fn retype<I: JSCalendarId, B: JSCalendarId>(
-    property: JSCalendarProperty<I>,
+    key: &Key<'_, JSCalendarProperty<I>>,
     value: &JSValue<'_, I, B>,
-) -> Option<JSValue<'static, I, B>> {
-    let json = format!(
-        "{{{}:{}}}",
-        serde_json::to_string(property.to_string().as_ref()).ok()?,
-        serde_json::to_string(value).ok()?
-    );
-    JSValue::<I, B>::parse_json(&json)
-        .ok()?
-        .into_owned()
-        .into_object()?
-        .into_vec()
-        .into_iter()
-        .next()
-        .map(|(_, value)| value)
+) -> JSValue<'static, I, B> {
+    let text = |text: &str| match JSCalendarValue::try_parse(key, text) {
+        Some(element) => Value::Element(element),
+        None => Value::Str(text.to_owned().into()),
+    };
+    match value {
+        Value::Null => Value::Null,
+        Value::Bool(value) => Value::Bool(*value),
+        // JSON has no NaN or infinity: they are written as `null`.
+        Value::Number(number) if number.as_f64().is_some_and(|float| !float.is_finite()) => {
+            Value::Null
+        }
+        Value::Number(number) => Value::Number(*number),
+        Value::Str(value) => text(value),
+        Value::Element(element) => text(&element.to_cow()),
+        // The elements of an array are values of the same member.
+        Value::Array(values) => Value::Array(values.iter().map(|v| retype(key, v)).collect()),
+        Value::Object(members) => Value::Object(
+            members
+                .iter()
+                .map(|(name, value)| {
+                    let name = name.with_str(|name| {
+                        match JSCalendarProperty::try_parse(Some(key), name) {
+                            Some(property) => Key::Property(property),
+                            None => Key::Owned(name.to_owned()),
+                        }
+                    });
+                    let value = retype(&name, value);
+                    (name, value)
+                })
+                .collect(),
+        ),
+    }
 }

@@ -8,9 +8,12 @@ mod diagnostic;
 pub mod expand;
 pub mod export;
 pub mod import;
+mod jcal;
+mod mapping;
+mod names;
 pub mod parser;
 pub mod patch;
-pub mod types;
+pub(crate) mod recurrence;
 pub mod upgrade;
 pub(crate) mod validate;
 
@@ -25,11 +28,112 @@ use crate::{
 use serde::Serialize;
 use std::{borrow::Cow, fmt::Debug, fmt::Display, hash::Hash, str::FromStr};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
-#[repr(transparent)]
-pub struct JSCalendar<'x, I: JSCalendarId, B: JSCalendarId>(
-    pub Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>,
-);
+/// A key of a JSCalendar object.
+pub(crate) type JSKey<'x, I> = Key<'x, JSCalendarProperty<I>>;
+/// A value of a JSCalendar object.
+pub(crate) type JSValue<'x, I, B> = Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;
+/// A JSCalendar object.
+pub(crate) type JSMap<'x, I, B> = Map<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;
+
+/// A JSCalendar Group, or an Event or Task without an enclosing Group.
+///
+/// The value is private so that the `@type` check (see
+/// [`JSCalendar::validate`]) runs once: [`JSCalendar::parse`] runs it, and
+/// the conversions and expansion run it only for a value that has not passed
+/// it since it was built or last changed.
+#[derive(Clone)]
+pub struct JSCalendar<'x, I: JSCalendarId, B: JSCalendarId> {
+    value: Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>,
+    /// Whether `value` passed [`JSCalendar::validate`]. Nothing outside this
+    /// type can change `value` without clearing it.
+    type_checked: bool,
+}
+
+impl<'x, I: JSCalendarId, B: JSCalendarId> JSCalendar<'x, I, B> {
+    /// A JSCalendar object of `value`, which is not checked: see
+    /// [`JSCalendar::validate`].
+    pub fn new(value: Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>) -> Self {
+        JSCalendar {
+            value,
+            type_checked: false,
+        }
+    }
+
+    pub fn as_value(&self) -> &Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>> {
+        &self.value
+    }
+
+    /// The value, to change it. The `@type` check runs again before the next
+    /// conversion or expansion.
+    pub fn as_value_mut(&mut self) -> &mut Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>> {
+        self.type_checked = false;
+        &mut self.value
+    }
+
+    pub fn into_inner(self) -> Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>> {
+        self.value
+    }
+
+    /// Checks the `@type` of each object, unless the value already passed
+    /// the check, and remembers that it passed.
+    pub(crate) fn check(&mut self) -> Result<(), crate::error::TypeError> {
+        self.validate()?;
+        self.type_checked = true;
+        Ok(())
+    }
+
+    /// Whether the value passed the `@type` check and has not changed since.
+    pub(crate) fn is_type_checked(&self) -> bool {
+        self.type_checked
+    }
+
+    /// The value, for a change that keeps the `@type` of each object valid.
+    pub(crate) fn value_mut_keeping_types(
+        &mut self,
+    ) -> &mut Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>> {
+        &mut self.value
+    }
+
+    /// Forgets that the value passed the `@type` check.
+    pub(crate) fn invalidate_type_check(&mut self) {
+        self.type_checked = false;
+    }
+}
+
+impl<'x, I: JSCalendarId, B: JSCalendarId>
+    From<Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>> for JSCalendar<'x, I, B>
+{
+    fn from(value: Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>) -> Self {
+        JSCalendar::new(value)
+    }
+}
+
+impl<I: JSCalendarId, B: JSCalendarId> Debug for JSCalendar<'_, I, B> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("JSCalendar").field(&self.value).finish()
+    }
+}
+
+// Two objects are the same data whether or not they were checked.
+impl<I: JSCalendarId, B: JSCalendarId> PartialEq for JSCalendar<'_, I, B> {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl<I: JSCalendarId, B: JSCalendarId> Eq for JSCalendar<'_, I, B> {}
+
+impl<I: JSCalendarId, B: JSCalendarId> Hash for JSCalendar<'_, I, B> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.value.hash(state);
+    }
+}
+
+impl<I: JSCalendarId, B: JSCalendarId> Serialize for JSCalendar<'_, I, B> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.value.serialize(serializer)
+    }
+}
 
 pub trait JSCalendarId:
     FromStr + Sized + Serialize + Display + Clone + Eq + Hash + Ord + Debug + Default
@@ -226,7 +330,7 @@ impl<I: JSCalendarId, B: JSCalendarId> From<I> for JSCalendarValue<I, B> {
 
 impl<'x, I: JSCalendarId, B: JSCalendarId> Default for JSCalendar<'x, I, B> {
     fn default() -> Self {
-        Self(Value::Object(Map::from(vec![
+        Self::new(Value::Object(Map::from(vec![
             (
                 Key::Property(JSCalendarProperty::Type),
                 Value::Element(JSCalendarValue::Type(JSCalendarType::Group)),
@@ -399,21 +503,25 @@ impl JSCalendarDateTime {
         self.timestamp.rem_euclid(86400) == 0
     }
 
+    /// The date-time as text: a UTCDateTime such as `2020-01-15T13:00:00Z`,
+    /// or a LocalDateTime such as `2020-01-15T13:00:00`.
     pub fn to_rfc3339(&self) -> String {
-        if !self.is_local {
-            crate::common::utc_rfc3339(self.timestamp)
-        } else {
-            let dt = crate::common::utc_date_time(self.timestamp);
-            format!(
-                "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-                dt.year(),
-                dt.month(),
-                dt.day(),
-                dt.hour(),
-                dt.minute(),
-                dt.second(),
-            )
-        }
+        let mut text = String::with_capacity(20);
+        // Writing to a `String` has no error case.
+        let _ = self.write_rfc3339(&mut text);
+        text
+    }
+
+    /// Writes the text of [`JSCalendarDateTime::to_rfc3339`], without the
+    /// cost of the formatting machinery.
+    pub fn write_rfc3339(&self, out: &mut (impl std::fmt::Write + ?Sized)) -> std::fmt::Result {
+        crate::common::write_rfc3339(out, self.timestamp, !self.is_local)
+    }
+}
+
+impl Display for JSCalendarDateTime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.write_rfc3339(f)
     }
 }
 
@@ -468,6 +576,6 @@ pub(crate) fn uuid5(text: impl AsRef<[u8]>) -> String {
 
 impl<I: JSCalendarId> Display for JSCalendarProperty<I> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.to_string().as_ref())
+        f.write_str(self.to_cow().as_ref())
     }
 }

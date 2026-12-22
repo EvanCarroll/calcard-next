@@ -6,7 +6,10 @@
 
 use crate::{
     Entry, Parser,
-    common::{CalendarScale, Data, IanaParse, IanaString, IanaType, PartialDateTime},
+    common::{
+        CalendarScale, Data, IanaType, PartialDateTime,
+        iana::{iana_enum, persisted},
+    },
 };
 
 pub mod builder;
@@ -15,24 +18,50 @@ pub(crate) mod media_type;
 pub mod parser;
 pub mod types;
 pub mod utils;
+pub(crate) mod view;
 pub mod writer;
 
-#[cfg(feature = "rkyv")]
-pub mod rkyv_types;
-#[cfg(feature = "rkyv")]
-pub mod rkyv_utils;
-#[cfg(feature = "rkyv")]
-pub mod rkyv_writer;
+/// The native types, under the names that the methods written once for
+/// them and for their archived forms use (see
+/// [`for_both_families`](crate::common::iana::for_both_families)).
+pub(crate) mod native {
+    pub(crate) use super::{
+        Jscomp as JscompValue, VCard as Card, VCardEntry as Entry, VCardLevel as Level,
+        VCardParameter as Param, VCardParameterName as ParamName,
+        VCardParameterValue as ParamValue, VCardPhonetic as Phonetic, VCardProperty as Property,
+        VCardType as Type, VCardValue as Value, VCardValueType as ValueKind,
+    };
+    pub(crate) use crate::common::{
+        CalendarScale as Scale, Data as DataValue, PartialDateTime as DateTime,
+    };
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq)))]
-pub struct VCard {
-    pub entries: Vec<VCardEntry>,
+    pub(crate) type Text = String;
+}
+
+/// The archived types, under the same names as [`native`].
+#[cfg(feature = "rkyv")]
+pub(crate) mod archived {
+    pub(crate) use super::{
+        ArchivedJscomp as JscompValue, ArchivedVCard as Card, ArchivedVCardEntry as Entry,
+        ArchivedVCardLevel as Level, ArchivedVCardParameter as Param,
+        ArchivedVCardParameterName as ParamName, ArchivedVCardParameterValue as ParamValue,
+        ArchivedVCardPhonetic as Phonetic, ArchivedVCardProperty as Property,
+        ArchivedVCardType as Type, ArchivedVCardValue as Value,
+        ArchivedVCardValueType as ValueKind,
+    };
+    pub(crate) use crate::common::{
+        ArchivedCalendarScale as Scale, ArchivedData as DataValue,
+        ArchivedPartialDateTime as DateTime,
+    };
+
+    pub(crate) type Text = rkyv::string::ArchivedString;
+}
+
+persisted! {
+    #[derive(Debug, Default, Clone, PartialEq, Eq)]
+    pub struct VCard {
+        pub entries: Vec<VCardEntry>,
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -44,331 +73,412 @@ pub enum VCardVersion {
     V4_0 = 40,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq)))]
-pub struct VCardEntry {
-    pub group: Option<String>,
-    pub name: VCardProperty,
-    pub params: Vec<VCardParameter>,
-    pub values: Vec<VCardValue>,
+persisted! {
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct VCardEntry {
+        pub group: Option<String>,
+        pub name: VCardProperty,
+        pub params: Vec<VCardParameter>,
+        pub values: Vec<VCardValue>,
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq), derive(Debug)))]
-pub enum VCardProperty {
-    Other(String),
-    Begin,
-    End,
-    Source,        // [RFC6350, Section 6.1.3]
-    Kind,          // [RFC6350, Section 6.1.4]
-    Xml,           // [RFC6350, Section 6.1.5]
-    Fn,            // [RFC6350, Section 6.2.1]
-    N,             // [RFC6350, Section 6.2.2][RFC9554, Section 2.2]
-    Nickname,      // [RFC6350, Section 6.2.3]
-    Photo,         // [RFC6350, Section 6.2.4]
-    Bday,          // [RFC6350, Section 6.2.5]
-    Anniversary,   // [RFC6350, Section 6.2.6]
-    Gender,        // [RFC6350, Section 6.2.7]
-    Adr,           // [RFC6350, Section 6.3.1][RFC9554, Section 2.1]
-    Tel,           // [RFC6350, Section 6.4.1]
-    Email,         // [RFC6350, Section 6.4.2]
-    Impp,          // [RFC6350, Section 6.4.3]
-    Lang,          // [RFC6350, Section 6.4.4]
-    Tz,            // [RFC6350, Section 6.5.1]
-    Geo,           // [RFC6350, Section 6.5.2]
-    Title,         // [RFC6350, Section 6.6.1]
-    Role,          // [RFC6350, Section 6.6.2]
-    Logo,          // [RFC6350, Section 6.6.3]
-    Org,           // [RFC6350, Section 6.6.4]
-    Member,        // [RFC6350, Section 6.6.5]
-    Related,       // [RFC6350, Section 6.6.6]
-    Categories,    // [RFC6350, Section 6.7.1]
-    Note,          // [RFC6350, Section 6.7.2]
-    Prodid,        // [RFC6350, Section 6.7.3]
-    Rev,           // [RFC6350, Section 6.7.4]
-    Sound,         // [RFC6350, Section 6.7.5]
-    Uid,           // [RFC6350, Section 6.7.6]
-    Clientpidmap,  // [RFC6350, Section 6.7.7]
-    Url,           // [RFC6350, Section 6.7.8]
-    Version,       // [RFC6350, Section 6.7.9]
-    Key,           // [RFC6350, Section 6.8.1]
-    Fburl,         // [RFC6350, Section 6.9.1]
-    Caladruri,     // [RFC6350, Section 6.9.2]
-    Caluri,        // [RFC6350, Section 6.9.3]
-    Birthplace,    // [RFC6474, Section 2.1]
-    Deathplace,    // [RFC6474, Section 2.2]
-    Deathdate,     // [RFC6474, Section 2.3]
-    Expertise,     // [RFC6715, Section 2.1]
-    Hobby,         // [RFC6715, Section 2.2]
-    Interest,      // [RFC6715, Section 2.3]
-    OrgDirectory,  // [RFC6715, Section 2.4][RFC Errata 3341]
-    ContactUri,    // [RFC8605, Section 2.1]
-    Created,       // [RFC9554, Section 3.1]
-    Gramgender,    // [RFC9554, Section 3.2]
-    Language,      // [RFC9554, Section 3.3]
-    Pronouns,      // [RFC9554, Section 3.4]
-    Socialprofile, // [RFC9554, Section 3.5]
-    Jsprop,        // [RFC9555, Section 3.2.1]
+iana_enum! {
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+    #[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
+    pub enum VCardProperty, archived as ArchivedVCardProperty {
+        _ => Other(String),
+        Begin => "BEGIN",
+        End => "END",
+        /// RFC6350, Section 6.1.3
+        Source => "SOURCE",
+        /// RFC6350, Section 6.1.4
+        Kind => "KIND",
+        /// RFC6350, Section 6.1.5
+        Xml => "XML",
+        /// RFC6350, Section 6.2.1
+        Fn => "FN",
+        /// RFC6350, Section 6.2.2; RFC9554, Section 2.2
+        N => "N",
+        /// RFC6350, Section 6.2.3
+        Nickname => "NICKNAME",
+        /// RFC6350, Section 6.2.4
+        Photo => "PHOTO",
+        /// RFC6350, Section 6.2.5
+        Bday => "BDAY",
+        /// RFC6350, Section 6.2.6
+        Anniversary => "ANNIVERSARY",
+        /// RFC6350, Section 6.2.7
+        Gender => "GENDER",
+        /// RFC6350, Section 6.3.1; RFC9554, Section 2.1
+        Adr => "ADR",
+        /// RFC6350, Section 6.4.1
+        Tel => "TEL",
+        /// RFC6350, Section 6.4.2
+        Email => "EMAIL",
+        /// RFC6350, Section 6.4.3
+        Impp => "IMPP",
+        /// RFC6350, Section 6.4.4
+        Lang => "LANG",
+        /// RFC6350, Section 6.5.1
+        Tz => "TZ",
+        /// RFC6350, Section 6.5.2
+        Geo => "GEO",
+        /// RFC6350, Section 6.6.1
+        Title => "TITLE",
+        /// RFC6350, Section 6.6.2
+        Role => "ROLE",
+        /// RFC6350, Section 6.6.3
+        Logo => "LOGO",
+        /// RFC6350, Section 6.6.4
+        Org => "ORG",
+        /// RFC6350, Section 6.6.5
+        Member => "MEMBER",
+        /// RFC6350, Section 6.6.6
+        Related => "RELATED",
+        /// RFC6350, Section 6.7.1
+        Categories => "CATEGORIES",
+        /// RFC6350, Section 6.7.2
+        Note => "NOTE",
+        /// RFC6350, Section 6.7.3
+        Prodid => "PRODID",
+        /// RFC6350, Section 6.7.4
+        Rev => "REV",
+        /// RFC6350, Section 6.7.5
+        Sound => "SOUND",
+        /// RFC6350, Section 6.7.6
+        Uid => "UID",
+        /// RFC6350, Section 6.7.7
+        Clientpidmap => "CLIENTPIDMAP",
+        /// RFC6350, Section 6.7.8
+        Url => "URL",
+        /// RFC6350, Section 6.7.9
+        Version => "VERSION",
+        /// RFC6350, Section 6.8.1
+        Key => "KEY",
+        /// RFC6350, Section 6.9.1
+        Fburl => "FBURL",
+        /// RFC6350, Section 6.9.2
+        Caladruri => "CALADRURI",
+        /// RFC6350, Section 6.9.3
+        Caluri => "CALURI",
+        /// RFC6474, Section 2.1
+        Birthplace => "BIRTHPLACE",
+        /// RFC6474, Section 2.2
+        Deathplace => "DEATHPLACE",
+        /// RFC6474, Section 2.3
+        Deathdate => "DEATHDATE",
+        /// RFC6715, Section 2.1
+        Expertise => "EXPERTISE",
+        /// RFC6715, Section 2.2
+        Hobby => "HOBBY",
+        /// RFC6715, Section 2.3
+        Interest => "INTEREST",
+        /// RFC6715, Section 2.4; RFC Errata 3341
+        OrgDirectory => "ORG-DIRECTORY",
+        /// RFC8605, Section 2.1
+        ContactUri => "CONTACT-URI",
+        /// RFC9554, Section 3.1
+        Created => "CREATED",
+        /// RFC9554, Section 3.2
+        Gramgender => "GRAMGENDER",
+        /// RFC9554, Section 3.3
+        Language => "LANGUAGE",
+        /// RFC9554, Section 3.4
+        Pronouns => "PRONOUNS",
+        /// RFC9554, Section 3.5
+        Socialprofile => "SOCIALPROFILE",
+        /// RFC9555, Section 3.2.1
+        Jsprop => "JSPROP",
+    }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq)))]
-pub enum VCardValue {
-    Text(String),
-    Integer(i64),
-    Float(f64),
-    Boolean(bool),
-    PartialDateTime(PartialDateTime),
-    Binary(Data),
-    Sex(VCardSex),
-    GramGender(VCardGramGender),
-    Kind(VCardKind),
-    Component(Vec<String>),
+persisted! {
+    #[derive(Debug, Clone, PartialEq)]
+    #[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
+    pub enum VCardValue {
+        Text(String),
+        Integer(i64),
+        Float(f64),
+        Boolean(bool),
+        PartialDateTime(PartialDateTime),
+        Binary(Data),
+        Sex(VCardSex),
+        GramGender(VCardGramGender),
+        Kind(VCardKind),
+        Component(Vec<String>),
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub struct VCardParameter {
+        pub name: VCardParameterName,
+        pub value: VCardParameterValue,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    #[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
+    pub enum VCardParameterValue {
+        Text(String),
+        Integer(u32),
+        Timestamp(i64),
+        Bool(bool),
+        ValueType(VCardValueType),
+        Type(VCardType),
+        Calscale(CalendarScale),
+        Level(VCardLevel),
+        Phonetic(VCardPhonetic),
+        Jscomps(Vec<Jscomp>),
+        Null,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+    pub enum Jscomp {
+        Entry { position: u32, value: u32 },
+        Separator(String),
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq)))]
-pub struct VCardParameter {
-    pub name: VCardParameterName,
-    pub value: VCardParameterValue,
+iana_enum! {
+    #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+    pub enum VCardParameterName, archived as ArchivedVCardParameterName {
+        _ => Other(String),
+        /// RFC6350, Section 5.1
+        Language => "LANGUAGE",
+        /// RFC6350, Section 5.2
+        Value => "VALUE",
+        /// RFC6350, Section 5.3
+        Pref => "PREF",
+        /// RFC6350, Section 5.4
+        Altid => "ALTID",
+        /// RFC6350, Section 5.5
+        Pid => "PID",
+        /// RFC6350, Section 5.6
+        Type => "TYPE",
+        /// RFC6350, Section 5.7
+        Mediatype => "MEDIATYPE",
+        /// RFC6350, Section 5.8
+        Calscale => "CALSCALE",
+        /// RFC6350, Section 5.9
+        SortAs => "SORT-AS",
+        /// RFC6350, Section 5.10
+        Geo => "GEO",
+        /// RFC6350, Section 5.11
+        Tz => "TZ",
+        /// RFC6715, Section 3.1
+        Index => "INDEX",
+        /// RFC6715, Section 3.2
+        Level => "LEVEL",
+        /// RFC7095, Section 8.1
+        Group => "GROUP",
+        /// RFC8605, Section 3.1
+        Cc => "CC",
+        /// RFC9554, Section 4.1
+        Author => "AUTHOR",
+        /// RFC9554, Section 4.2
+        AuthorName => "AUTHOR-NAME",
+        /// RFC9554, Section 4.3
+        Created => "CREATED",
+        /// RFC9554, Section 4.4
+        Derived => "DERIVED",
+        /// RFC6350, Section 6.3.1; RFC9554, Section 4.5
+        Label => "LABEL",
+        /// RFC9554, Section 4.6
+        Phonetic => "PHONETIC",
+        /// RFC9554, Section 4.7
+        PropId => "PROP-ID",
+        /// RFC9554, Section 4.8
+        Script => "SCRIPT",
+        /// RFC9554, Section 4.9
+        ServiceType => "SERVICE-TYPE",
+        /// RFC9554, Section 4.10
+        Username => "USERNAME",
+        /// RFC9555, Section 3.3.2
+        Jsptr => "JSPTR",
+        /// RFC9555, Section 3.3.2
+        Jscomps => "JSCOMPS",
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq)))]
-pub enum VCardParameterValue {
-    Text(String),
-    Integer(u32),
-    Timestamp(i64),
-    Bool(bool),
-    ValueType(VCardValueType),
-    Type(VCardType),
-    Calscale(CalendarScale),
-    Level(VCardLevel),
-    Phonetic(VCardPhonetic),
-    Jscomps(Vec<Jscomp>),
-    Null,
+iana_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    #[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
+    pub enum VCardValueType, archived as ArchivedVCardValueType {
+        /// RFC6350, Section 4.4
+        Boolean => "BOOLEAN",
+        /// RFC6350, Section 4.3.1
+        Date => "DATE",
+        /// RFC6350, Section 4.3.4
+        DateAndOrTime => "DATE-AND-OR-TIME",
+        /// RFC6350, Section 4.3.3
+        DateTime => "DATE-TIME",
+        /// RFC6350, Section 4.6
+        Float => "FLOAT",
+        /// RFC6350, Section 4.5
+        Integer => "INTEGER",
+        /// RFC6350, Section 4.8
+        LanguageTag => "LANGUAGE-TAG",
+        /// RFC6350, Section 4.1
+        Text => "TEXT",
+        /// RFC6350, Section 4.3.2
+        Time => "TIME",
+        /// RFC6350, Section 4.3.5
+        Timestamp => "TIMESTAMP",
+        /// RFC6350, Section 4.2
+        Uri => "URI",
+        /// RFC6350, Section 4.7
+        UtcOffset => "UTC-OFFSET",
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq), derive(Debug)))]
-pub enum Jscomp {
-    Entry { position: u32, value: u32 },
-    Separator(String),
+iana_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub enum VCardLevel, archived as ArchivedVCardLevel {
+        /// RFC6715, Section 3.2
+        Beginner => "BEGINNER",
+        /// RFC6715, Section 3.2
+        Average => "AVERAGE",
+        /// RFC6715, Section 3.2
+        Expert => "EXPERT",
+        /// RFC6715, Section 3.2
+        High => "HIGH",
+        /// RFC6715, Section 3.2
+        Medium => "MEDIUM",
+        /// RFC6715, Section 3.2
+        Low => "LOW",
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq), derive(PartialEq)))]
-pub enum VCardParameterName {
-    Other(String),
-    Language,    // [RFC6350, Section 5.1]
-    Value,       // [RFC6350, Section 5.2]
-    Pref,        // [RFC6350, Section 5.3]
-    Altid,       // [RFC6350, Section 5.4]
-    Pid,         // [RFC6350, Section 5.5]
-    Type,        // [RFC6350, Section 5.6]
-    Mediatype,   // [RFC6350, Section 5.7]
-    Calscale,    // [RFC6350, Section 5.8]
-    SortAs,      // [RFC6350, Section 5.9]
-    Geo,         // [RFC6350, Section 5.10]
-    Tz,          // [RFC6350, Section 5.11]
-    Index,       // [RFC6715, Section 3.1]
-    Level,       // [RFC6715, Section 3.2]
-    Group,       // [RFC7095, Section 8.1]
-    Cc,          // [RFC8605, Section 3.1]
-    Author,      // [RFC9554, Section 4.1]
-    AuthorName,  // [RFC9554, Section 4.2]
-    Created,     // [RFC9554, Section 4.3]
-    Derived,     // [RFC9554, Section 4.4]
-    Label,       // [RFC6350, Section 6.3.1][RFC9554, Section 4.5]
-    Phonetic,    // [RFC9554, Section 4.6]
-    PropId,      // [RFC9554, Section 4.7]
-    Script,      // [RFC9554, Section 4.8]
-    ServiceType, // [RFC9554, Section 4.9]
-    Username,    // [RFC9554, Section 4.10]
-    Jsptr,       // [RFC9555, Section 3.3.2]
-    Jscomps,     // [RFC9555, Section 3.3.2]
+iana_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    #[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
+    pub enum VCardPhonetic, archived as ArchivedVCardPhonetic {
+        /// RFC9554, Section 4.6
+        Ipa => "IPA",
+        /// RFC9554, Section 4.6
+        Jyut => "JYUT",
+        /// RFC9554, Section 4.6
+        Piny => "PINY",
+        /// RFC9554, Section 4.6
+        Script => "SCRIPT",
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq), derive(Debug)))]
-pub enum VCardValueType {
-    Boolean,       // [RFC6350, Section 4.4]
-    Date,          // [RFC6350, Section 4.3.1]
-    DateAndOrTime, // [RFC6350, Section 4.3.4]
-    DateTime,      // [RFC6350, Section 4.3.3]
-    Float,         // [RFC6350, Section 4.6]
-    Integer,       // [RFC6350, Section 4.5]
-    LanguageTag,   // [RFC6350, Section 4.8]
-    Text,          // [RFC6350, Section 4.1]
-    Time,          // [RFC6350, Section 4.3.2]
-    Timestamp,     // [RFC6350, Section 4.3.5]
-    Uri,           // [RFC6350, Section 4.2]
-    UtcOffset,     // [RFC6350, Section 4.7]
+iana_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    #[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
+    pub enum VCardType, archived as ArchivedVCardType {
+        /// RFC6350, Section 5.6
+        Work => "WORK",
+        /// RFC6350, Section 5.6
+        Home => "HOME",
+        /// RFC9554, Section 5.1
+        Billing => "BILLING",
+        /// RFC9554, Section 5.2
+        Delivery => "DELIVERY",
+        /// RFC6350, Section 6.6.6
+        Contact => "CONTACT",
+        /// RFC6350, Section 6.6.6
+        Acquaintance => "ACQUAINTANCE",
+        /// RFC6350, Section 6.6.6
+        Friend => "FRIEND",
+        /// RFC6350, Section 6.6.6
+        Met => "MET",
+        /// RFC6350, Section 6.6.6
+        CoWorker => "CO-WORKER",
+        /// RFC6350, Section 6.6.6
+        Colleague => "COLLEAGUE",
+        /// RFC6350, Section 6.6.6
+        CoResident => "CO-RESIDENT",
+        /// RFC6350, Section 6.6.6
+        Neighbor => "NEIGHBOR",
+        /// RFC6350, Section 6.6.6
+        Child => "CHILD",
+        /// RFC6350, Section 6.6.6
+        Parent => "PARENT",
+        /// RFC6350, Section 6.6.6
+        Sibling => "SIBLING",
+        /// RFC6350, Section 6.6.6
+        Spouse => "SPOUSE",
+        /// RFC6350, Section 6.6.6
+        Kin => "KIN",
+        /// RFC6350, Section 6.6.6
+        Muse => "MUSE",
+        /// RFC6350, Section 6.6.6
+        Crush => "CRUSH",
+        /// RFC6350, Section 6.6.6
+        Date => "DATE",
+        /// RFC6350, Section 6.6.6
+        Sweetheart => "SWEETHEART",
+        /// RFC6350, Section 6.6.6
+        Me => "ME",
+        /// RFC6350, Section 6.6.6
+        Agent => "AGENT",
+        /// RFC6350, Section 6.6.6
+        Emergency => "EMERGENCY",
+        /// RFC6350, Section 6.4.1
+        Text => "TEXT",
+        /// RFC6350, Section 6.4.1
+        Voice => "VOICE",
+        /// RFC6350, Section 6.4.1
+        Fax => "FAX",
+        /// RFC6350, Section 6.4.1
+        Cell => "CELL",
+        /// RFC6350, Section 6.4.1
+        Video => "VIDEO",
+        /// RFC6350, Section 6.4.1
+        Pager => "PAGER",
+        /// RFC6350, Section 6.4.1
+        Textphone => "TEXTPHONE",
+        /// RFC7852
+        MainNumber => "MAIN-NUMBER",
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq), derive(Debug)))]
-pub enum VCardLevel {
-    Beginner, // [RFC6715, Section 3.2]
-    Average,  // [RFC6715, Section 3.2]
-    Expert,   // [RFC6715, Section 3.2]
-    High,     // [RFC6715, Section 3.2]
-    Medium,   // [RFC6715, Section 3.2]
-    Low,      // [RFC6715, Section 3.2]
+iana_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub enum VCardGramGender, archived as ArchivedVCardGramGender {
+        /// RFC9554, Section 3.2
+        Animate => "ANIMATE",
+        /// RFC9554, Section 3.2
+        Common => "COMMON",
+        /// RFC9554, Section 3.2
+        Feminine => "FEMININE",
+        /// RFC9554, Section 3.2
+        Inanimate => "INANIMATE",
+        /// RFC9554, Section 3.2
+        Masculine => "MASCULINE",
+        /// RFC9554, Section 3.2
+        Neuter => "NEUTER",
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq), derive(Debug)))]
-pub enum VCardPhonetic {
-    Ipa,    // [RFC9554, Section 4.6]
-    Jyut,   // [RFC9554, Section 4.6]
-    Piny,   // [RFC9554, Section 4.6]
-    Script, // [RFC9554, Section 4.6]
+iana_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub enum VCardSex, archived as ArchivedVCardSex {
+        Male => "M",
+        Female => "F",
+        Other => "O",
+        NoneOrNotApplicable => "N",
+        Unknown => "U",
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(tag = "type", content = "data"))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq), derive(Debug)))]
-pub enum VCardType {
-    Work,         // [RFC6350, Section 5.6]
-    Home,         // [RFC6350, Section 5.6]
-    Billing,      // [RFC9554, Section 5.1]
-    Delivery,     // [RFC9554, Section 5.2]
-    Contact,      // [RFC6350, Section 6.6.6]
-    Acquaintance, // [RFC6350, Section 6.6.6]
-    Friend,       // [RFC6350, Section 6.6.6]
-    Met,          // [RFC6350, Section 6.6.6]
-    CoWorker,     // [RFC6350, Section 6.6.6]
-    Colleague,    // [RFC6350, Section 6.6.6]
-    CoResident,   // [RFC6350, Section 6.6.6]
-    Neighbor,     // [RFC6350, Section 6.6.6]
-    Child,        // [RFC6350, Section 6.6.6]
-    Parent,       // [RFC6350, Section 6.6.6]
-    Sibling,      // [RFC6350, Section 6.6.6]
-    Spouse,       // [RFC6350, Section 6.6.6]
-    Kin,          // [RFC6350, Section 6.6.6]
-    Muse,         // [RFC6350, Section 6.6.6]
-    Crush,        // [RFC6350, Section 6.6.6]
-    Date,         // [RFC6350, Section 6.6.6]
-    Sweetheart,   // [RFC6350, Section 6.6.6]
-    Me,           // [RFC6350, Section 6.6.6]
-    Agent,        // [RFC6350, Section 6.6.6]
-    Emergency,    // [RFC6350, Section 6.6.6]
-    Text,         // [RFC6350, Section 6.4.1]
-    Voice,        // [RFC6350, Section 6.4.1]
-    Fax,          // [RFC6350, Section 6.4.1]
-    Cell,         // [RFC6350, Section 6.4.1]
-    Video,        // [RFC6350, Section 6.4.1]
-    Pager,        // [RFC6350, Section 6.4.1]
-    Textphone,    // [RFC6350, Section 6.4.1]
-    MainNumber,   // [RFC7852]
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq), derive(Debug)))]
-pub enum VCardGramGender {
-    Animate,   // [RFC9554, Section 3.2]
-    Common,    // [RFC9554, Section 3.2]
-    Feminine,  // [RFC9554, Section 3.2]
-    Inanimate, // [RFC9554, Section 3.2]
-    Masculine, // [RFC9554, Section 3.2]
-    Neuter,    // [RFC9554, Section 3.2]
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq), derive(Debug)))]
-pub enum VCardSex {
-    Male,
-    Female,
-    Other,
-    NoneOrNotApplicable,
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(
-    feature = "rkyv",
-    derive(rkyv::Serialize, rkyv::Deserialize, rkyv::Archive)
-)]
-#[cfg_attr(feature = "rkyv", rkyv(compare(PartialEq), derive(Debug)))]
-pub enum VCardKind {
-    Individual,  // [RFC6350, Section 6.1.4]
-    Group,       // [RFC6350, Section 6.1.4]
-    Org,         // [RFC6350, Section 6.1.4]
-    Location,    // [RFC6350, Section 6.1.4]
-    Application, // [RFC6473, Section 3]
-    Device,      // [RFC6869, Section 3]
+iana_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub enum VCardKind, archived as ArchivedVCardKind {
+        /// RFC6350, Section 6.1.4
+        Individual => "INDIVIDUAL",
+        /// RFC6350, Section 6.1.4
+        Group => "GROUP",
+        /// RFC6350, Section 6.1.4
+        Org => "ORG",
+        /// RFC6350, Section 6.1.4
+        Location => "LOCATION",
+        /// RFC6473, Section 3
+        Application => "APPLICATION",
+        /// RFC6869, Section 3
+        Device => "DEVICE",
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

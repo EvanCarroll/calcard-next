@@ -8,7 +8,7 @@
 //! shifted to the recurrence id and its override patch applied (RFC 8984,
 //! Section 4.3.5).
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{common::timezone::Tz, error::ExpandError, jscalendar::JSCalendar};
 use jiff::Timestamp;
@@ -49,7 +49,7 @@ fn instances_are_patched_entries() {
     let objects = expand
         .instances
         .iter()
-        .map(|i| json_of(&i.object))
+        .map(|i| json_of(&i.object()))
         .collect::<Vec<_>>();
     let rids = expand
         .instances
@@ -107,7 +107,7 @@ fn the_meetup_feed_in_december() {
         .instances
         .iter()
         .map(|i| {
-            let object = json_of(&i.object);
+            let object = json_of(&i.object());
             assert_eq!(object["duration"], "PT2H");
             assert_eq!(i.start.duration_until(&i.end).as_hours(), 2);
             (
@@ -154,7 +154,7 @@ fn a_floating_single_event() {
     assert_eq!(instance.entry, 0);
     assert_eq!(instance.recurrence_id, None);
     assert_eq!(instance.start.timestamp(), ts("2026-03-01T09:00:00Z"));
-    assert_eq!(json_of(&instance.object)["start"], "2026-03-01T10:00:00");
+    assert_eq!(json_of(&instance.object())["start"], "2026-03-01T10:00:00");
 }
 
 /// A patch that cannot be applied is reported, and the instance is returned
@@ -179,7 +179,7 @@ fn an_invalid_patch_is_reported() {
     assert_eq!(expand.errors.len(), 1, "{:?}", expand.errors);
     assert_eq!(expand.errors[0].entry, Some(0));
     assert!(matches!(expand.errors[0].error, ExpandError::Patch(_)));
-    assert_eq!(json_of(&expand.instances[1].object)["title"], "S");
+    assert_eq!(json_of(&expand.instances[1].object())["title"], "S");
 }
 
 /// Entries are told apart by position, not UID.
@@ -205,7 +205,7 @@ fn entries_with_the_same_uid() {
         .map(|i| {
             (
                 i.entry,
-                json_of(&i.object)["title"].as_str().unwrap().to_string(),
+                json_of(&i.object())["title"].as_str().unwrap().to_string(),
             )
         })
         .collect::<Vec<_>>();

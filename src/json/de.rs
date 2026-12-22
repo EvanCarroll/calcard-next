@@ -5,16 +5,32 @@
  */
 
 use super::value::Value;
-use crate::json::key::{self, Key};
-use crate::json::object_vec::ObjectAsVec;
+use crate::json::key::{Key, KeySeed};
+use crate::json::object_vec::Map;
 use crate::json::{Element, Property};
 use serde::de::{Deserialize, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use std::borrow::Cow;
+use std::marker::PhantomData;
 
-#[derive(Clone, Default)]
-pub(crate) struct DeserializationContext<'x, P: Property, E: Element> {
+/// Deserializes a value of the member `parent_key`, or the topmost value.
+/// The elements of an array are values of the same member.
+struct ValueSeed<'x, P: Property, E: Element> {
     parent_key: Option<&'x Key<'x, P>>,
-    phantom: std::marker::PhantomData<E>,
+    phantom: PhantomData<E>,
+}
+
+impl<'x, P: Property, E: Element<Property = P>> ValueSeed<'x, P, E> {
+    fn new(parent_key: Option<&'x Key<'x, P>>) -> Self {
+        ValueSeed {
+            parent_key,
+            phantom: PhantomData,
+        }
+    }
+
+    /// The parsed form of a string.
+    fn element(&self, text: &str) -> Option<E> {
+        self.parent_key.and_then(|key| E::try_parse(key, text))
+    }
 }
 
 impl<'de, P: Property, E: Element<Property = P>> Deserialize<'de> for Value<'de, P, E> {
@@ -22,32 +38,22 @@ impl<'de, P: Property, E: Element<Property = P>> Deserialize<'de> for Value<'de,
     where
         D: serde::Deserializer<'de>,
     {
-        DeserializationContext {
-            parent_key: None,
-            phantom: std::marker::PhantomData,
-        }
-        .deserialize(deserializer)
+        ValueSeed::new(None).deserialize(deserializer)
     }
 }
 
-impl<'de, 'x, P: Property, E: Element<Property = P>> DeserializeSeed<'de>
-    for DeserializationContext<'x, P, E>
-{
+impl<'de, 'x, P: Property, E: Element<Property = P>> DeserializeSeed<'de> for ValueSeed<'x, P, E> {
     type Value = Value<'de, P, E>;
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
-        deserializer.deserialize_any(ContextualVisitor { context: &self })
+        deserializer.deserialize_any(self)
     }
 }
 
-struct ContextualVisitor<'x, P: Property, E: Element> {
-    context: &'x DeserializationContext<'x, P, E>,
-}
-
-impl<'de, 'x, P: Property, E: Element<Property = P>> Visitor<'de> for ContextualVisitor<'x, P, E> {
+impl<'de, 'x, P: Property, E: Element<Property = P>> Visitor<'de> for ValueSeed<'x, P, E> {
     type Value = Value<'de, P, E>;
 
     fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -91,15 +97,10 @@ impl<'de, 'x, P: Property, E: Element<Property = P>> Visitor<'de> for Contextual
     where
         ERR: serde::de::Error,
     {
-        if let Some(element) = self
-            .context
-            .parent_key
-            .and_then(|key| E::try_parse::<P>(key, &v))
-        {
-            Ok(Value::Element(element))
-        } else {
-            Ok(Value::Str(Cow::Owned(v)))
-        }
+        Ok(match self.element(&v) {
+            Some(element) => Value::Element(element),
+            None => Value::Str(Cow::Owned(v)),
+        })
     }
 
     #[inline]
@@ -107,15 +108,9 @@ impl<'de, 'x, P: Property, E: Element<Property = P>> Visitor<'de> for Contextual
     where
         ERR: serde::de::Error,
     {
-        if let Some(element) = self
-            .context
-            .parent_key
-            .and_then(|key| E::try_parse::<P>(key, v))
-        {
-            Ok(Value::Element(element))
-        } else {
-            Ok(Value::Str(Cow::Owned(v.to_owned())))
-        }
+        Ok(self
+            .element(v)
+            .map_or_else(|| Value::Str(Cow::Owned(v.to_owned())), Value::Element))
     }
 
     #[inline]
@@ -123,15 +118,9 @@ impl<'de, 'x, P: Property, E: Element<Property = P>> Visitor<'de> for Contextual
     where
         ERR: serde::de::Error,
     {
-        if let Some(element) = self
-            .context
-            .parent_key
-            .and_then(|key| E::try_parse::<P>(key, v))
-        {
-            Ok(Value::Element(element))
-        } else {
-            Ok(Value::Str(Cow::Borrowed(v)))
-        }
+        Ok(self
+            .element(v)
+            .map_or(Value::Str(Cow::Borrowed(v)), Value::Element))
     }
 
     #[inline]
@@ -203,11 +192,7 @@ impl<'de, 'x, P: Property, E: Element<Property = P>> Visitor<'de> for Contextual
     where
         D: serde::Deserializer<'de>,
     {
-        DeserializationContext {
-            parent_key: self.context.parent_key,
-            phantom: std::marker::PhantomData,
-        }
-        .deserialize(deserializer)
+        ValueSeed::new(self.parent_key).deserialize(deserializer)
     }
 
     #[inline]
@@ -225,10 +210,7 @@ impl<'de, 'x, P: Property, E: Element<Property = P>> Visitor<'de> for Contextual
     {
         let mut vec = Vec::with_capacity(visitor.size_hint().unwrap_or(0));
 
-        while let Some(elem) = visitor.next_element_seed(DeserializationContext {
-            parent_key: self.context.parent_key,
-            phantom: std::marker::PhantomData,
-        })? {
+        while let Some(elem) = visitor.next_element_seed(ValueSeed::new(self.parent_key))? {
             vec.push(elem);
         }
 
@@ -242,18 +224,15 @@ impl<'de, 'x, P: Property, E: Element<Property = P>> Visitor<'de> for Contextual
     {
         let mut values = Vec::with_capacity(visitor.size_hint().unwrap_or(0));
 
-        while let Some(key) = visitor.next_key_seed(key::DeserializationContext {
-            parent_key: self.context.parent_key,
+        while let Some(key) = visitor.next_key_seed(KeySeed {
+            parent_key: self.parent_key,
         })? {
-            let value = visitor.next_value_seed(DeserializationContext {
-                parent_key: Some(&key),
-                phantom: std::marker::PhantomData,
-            })?;
+            let value = visitor.next_value_seed(ValueSeed::new(Some(&key)))?;
 
             values.push((key, value));
         }
 
-        Ok(Value::Object(ObjectAsVec(values)))
+        Ok(Value::Object(Map(values)))
     }
 }
 

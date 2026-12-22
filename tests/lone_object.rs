@@ -8,11 +8,11 @@
 //! inside a VCALENDAR object (RFC 5545, Section 3.4), with its start, like the
 //! entries of a Group.
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{
     icalendar::{ICalendar, ICalendarComponentType},
-    jscalendar::{JSCalendar, import::ConversionOptions},
+    jscalendar::{JSCalendar, import::JSCalendarConversionOptions},
 };
 use serde_json::Value;
 
@@ -72,7 +72,9 @@ fn a_lone_event_round_trips() {
     );
     let back = ICalendar::parse(ical.to_string())
         .expect("parses")
-        .into_jscalendar_with_opt::<String, String>(ConversionOptions::default().return_first(true))
+        .into_jscalendar_with_options::<String, String>(
+            JSCalendarConversionOptions::default().return_first(true),
+        )
         .unwrap();
     let json: Value = serde_json::from_str(&back.to_string_pretty()).expect("JSON");
     assert_eq!(json["@type"], "Event");

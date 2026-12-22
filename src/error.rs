@@ -7,7 +7,6 @@
 //! Error types.
 
 use crate::{common::IanaString, icalendar::ICalendarFrequency};
-use std::borrow::Cow;
 
 /// Why a JSCalendar PatchObject could not be applied (RFC 8984, Section 1.4.9;
 /// draft-ietf-calext-jscalendarbis, Section 1.5.9).
@@ -66,23 +65,46 @@ impl TypeError {
     }
 }
 
+/// Why text is not valid JSON, as reported by `json::Value::parse_json`.
+#[cfg(feature = "js")]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct JsonError {
+    /// The line of the input the error is at, counted from 1.
+    pub line: usize,
+    /// The column of that line, counted from 1.
+    pub column: usize,
+    /// What is wrong, with the line and the column.
+    pub message: String,
+}
+
+#[cfg(feature = "js")]
+impl From<serde_json::Error> for JsonError {
+    fn from(error: serde_json::Error) -> Self {
+        JsonError {
+            line: error.line(),
+            column: error.column(),
+            message: error.to_string(),
+        }
+    }
+}
+
 /// Why JSContact or JSCalendar data could not be parsed by `JSContact::parse`
 /// or `JSCalendar::parse`.
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ParseError {
     /// The input is not valid JSON.
     #[error("invalid JSON: {0}")]
-    Json(String),
+    Json(#[from] JsonError),
     /// An object's `@type` does not fit its position.
     #[error(transparent)]
     Type(#[from] TypeError),
 }
 
-/// Why data could not be converted between iCalendar and JSCalendar, or from
-/// JSContact to vCard.
-#[cfg(feature = "jmap")]
+/// Why data could not be converted between iCalendar and JSCalendar.
+#[cfg(feature = "js")]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConvertError {
@@ -98,7 +120,7 @@ pub enum ConvertError {
 
 /// Why an entry, or one of its instances, could not be expanded by
 /// [`JSCalendar::expand_between`](crate::jscalendar::JSCalendar::expand_between).
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ExpandError {
@@ -138,6 +160,12 @@ pub enum CalendarErrorType {
     InvalidDuration,
     #[error("RRule error: {0}")]
     RRule(#[from] RRuleError),
+    /// The search for the next instance of the recurrence rule was abandoned
+    /// after too many periods (days, for a `DAILY` rule) without one, before
+    /// the end of the series and of the requested range. The instances found
+    /// until then are returned; later ones, if any, are missing.
+    #[error("RRULE search abandoned: too many periods without an instance")]
+    RRuleSearchAbandoned,
 }
 
 /// Why a recurrence rule could not be expanded.
@@ -146,14 +174,6 @@ pub enum CalendarErrorType {
 pub enum RRuleError {
     #[error(transparent)]
     ValidationError(#[from] ValidationError),
-    #[error("Iteration error: {0}")]
-    IterError(String),
-}
-
-impl RRuleError {
-    pub fn new_iter_err<S: AsRef<str>>(msg: S) -> Self {
-        Self::IterError(msg.as_ref().to_owned())
-    }
 }
 
 /// Why a recurrence rule is not valid.
@@ -189,22 +209,13 @@ pub enum ValidationError {
         by_rule: String,
         freq: ICalendarFrequency,
     },
+    /// A BYDAY value with an ordinal, such as `2TU`, in a rule that is not
+    /// MONTHLY or YEARLY, or that has a BYWEEKNO. `with` is the rule part
+    /// that does not allow it.
+    #[error("BYDAY value `{value}` with an ordinal is not allowed with `{with}`")]
+    InvalidByDayOrdinal { value: String, with: String },
     #[error("Until date `{until}` is before the start date `{dt_start}`")]
     UntilBeforeStart { until: String, dt_start: String },
-    #[error("Interval of {0} is too big. The maximum interval is 32767.")]
-    TooBigInterval(u16),
-    #[error("Start year {0} is out of range")]
-    StartYearOutOfRange(i32),
     #[error("Unable to generate timeset")]
     UnableToGenerateTimeset,
-    #[error("BYEASTER cannot be used with BYxxx rules")]
-    InvalidByRuleWithByEaster,
-    #[error(
-        "DTSTART timezone `{dt_start_tz}` does not match UNTIL timezone `{until_tz}`, expected timezones: {expected:?}"
-    )]
-    DtStartUntilMismatchTimezone {
-        dt_start_tz: Cow<'static, str>,
-        until_tz: Cow<'static, str>,
-        expected: Vec<Cow<'static, str>>,
-    },
 }

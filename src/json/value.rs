@@ -10,14 +10,15 @@ use serde::Serialize;
 use crate::json::index::Index;
 use crate::json::key::Key;
 use crate::json::num::{N, Number};
-pub use crate::json::object_vec::ObjectAsVec;
+use crate::json::object_vec::Map;
 use core::fmt;
 use core::hash::Hash;
 use std::borrow::Cow;
 use std::fmt::{Debug, Display};
+use std::io;
 use std::str::FromStr;
 
-/// Represents any valid JMAP value.
+/// A JSON value.
 #[derive(Clone, Eq, PartialEq, Hash, Default)]
 pub enum Value<'ctx, P: Property, E: Element> {
     #[default]
@@ -27,36 +28,66 @@ pub enum Value<'ctx, P: Property, E: Element> {
     Element(E),
     Str(Cow<'ctx, str>),
     Array(Vec<Value<'ctx, P, E>>),
-    Object(ObjectAsVec<'ctx, P, E>),
+    Object(Map<'ctx, P, E>),
 }
 
+/// The type of the keys that are known, such as the property names of a
+/// format.
+///
+/// A [`Key`] is compared, ordered and hashed by the text of its property, so
+/// that it equals a key that holds the same text as a string. The last three
+/// methods let that be done without allocating; their defaults are correct
+/// for any type, but slower.
 pub trait Property: Debug + Clone + PartialEq + Eq + PartialOrd + Ord + Hash {
+    /// The property that `value` is, as a key of the object that is the value
+    /// of `key`, or of the topmost object.
     fn try_parse(key: Option<&Key<'_, Self>>, value: &str) -> Option<Self>;
+
+    /// The text of the property.
     fn to_cow(&self) -> Cow<'static, str>;
+
+    /// Whether [`Property::to_cow`] returns a constant for this value,
+    /// without allocating. The text of another value is read with
+    /// [`Property::write_text`].
+    fn text_is_constant(&self) -> bool {
+        false
+    }
+
+    /// Writes the text that [`Property::to_cow`] returns. Implement it for
+    /// the values whose text is built from data, to write it without
+    /// allocating.
+    fn write_text(&self, out: &mut dyn fmt::Write) -> fmt::Result {
+        out.write_str(&self.to_cow())
+    }
+
+    /// Whether `self` and `other`, which are not equal, are known to have
+    /// different text without reading it: for example two ids, when no two
+    /// ids have the same text. `false` if they may have the same text.
+    fn text_differs(&self, _other: &Self) -> bool {
+        false
+    }
 }
 
+/// The type of the strings that are parsed, such as dates and enumerated
+/// values.
 pub trait Element: Clone + PartialEq + Eq + Hash + Debug + Sized {
     type Property: Property;
 
-    fn try_parse<P>(key: &Key<'_, Self::Property>, value: &str) -> Option<Self>;
+    /// The parsed form of `value`, as the value of the member `key`.
+    fn try_parse(key: &Key<'_, Self::Property>, value: &str) -> Option<Self>;
+
+    /// The text of the value.
     fn to_cow(&self) -> Cow<'static, str>;
 }
 
 impl<'ctx, P: Property, E: Element<Property = P>> Value<'ctx, P, E> {
     pub fn new_object() -> Self {
-        Value::Object(ObjectAsVec::from(Vec::new()))
+        Value::Object(Map::from(Vec::new()))
     }
 
-    pub fn new_boolean_set(set: impl IntoIterator<Item = (Key<'ctx, P>, bool)>) -> Self {
-        let mut obj = Vec::new();
-        for (key, value) in set {
-            obj.push((key, value.into()));
-        }
-        Value::Object(obj.into())
-    }
-
-    pub fn parse_json(json: &'ctx str) -> Result<Self, String> {
-        serde_json::from_str(json).map_err(|e| e.to_string())
+    /// Parses JSON text, borrowing its strings where they have no escapes.
+    pub fn parse_json(json: &'ctx str) -> Result<Self, crate::error::JsonError> {
+        serde_json::from_str(json).map_err(Into::into)
     }
 
     /// Returns a reference to the value corresponding to the key.
@@ -145,22 +176,6 @@ impl<'ctx, P: Property, E: Element<Property = P>> Value<'ctx, P, E> {
         }
     }
 
-    /// If the Value is an Array, returns an iterator over the elements in the array.
-    pub fn iter_array(&self) -> Option<impl Iterator<Item = &Value<'_, P, E>>> {
-        match self {
-            Value::Array(arr) => Some(arr.iter()),
-            _ => None,
-        }
-    }
-
-    /// If the Value is an Object, returns an iterator over the elements in the object.
-    pub fn iter_object(&self) -> Option<impl Iterator<Item = (&Key<'_, P>, &Value<'_, P, E>)>> {
-        match self {
-            Value::Object(arr) => Some(arr.iter()),
-            _ => None,
-        }
-    }
-
     /// If the Value is an Array, returns the associated Array. Returns None otherwise.
     pub fn as_array(&self) -> Option<&[Value<'ctx, P, E>]> {
         match self {
@@ -184,7 +199,7 @@ impl<'ctx, P: Property, E: Element<Property = P>> Value<'ctx, P, E> {
     }
 
     /// If the Value is an Object, returns the associated Object. Returns None otherwise.
-    pub fn as_object(&self) -> Option<&ObjectAsVec<'ctx, P, E>> {
+    pub fn as_object(&self) -> Option<&Map<'ctx, P, E>> {
         match self {
             Value::Object(obj) => Some(obj),
             _ => None,
@@ -198,14 +213,14 @@ impl<'ctx, P: Property, E: Element<Property = P>> Value<'ctx, P, E> {
         }
     }
 
-    pub fn as_object_mut(&mut self) -> Option<&mut ObjectAsVec<'ctx, P, E>> {
+    pub fn as_object_mut(&mut self) -> Option<&mut Map<'ctx, P, E>> {
         match self {
             Value::Object(obj) => Some(obj),
             _ => None,
         }
     }
 
-    pub fn into_object(self) -> Option<ObjectAsVec<'ctx, P, E>> {
+    pub fn into_object(self) -> Option<Map<'ctx, P, E>> {
         match self {
             Value::Object(obj) => Some(obj),
             _ => None,
@@ -388,10 +403,27 @@ impl<P: Property, E: Element> Debug for Value<'_, P, E> {
     }
 }
 
-// We just convert to serde_json::Value to Display
+/// Writes the value as compact JSON, as its `Serialize` implementation does.
 impl<P: Property, E: Element> Display for Value<'_, P, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", serde_json::Value::from(self.clone()))
+        /// Passes the JSON that `serde_json` writes on to a formatter.
+        struct Json<'a, 'b>(&'a mut fmt::Formatter<'b>);
+
+        impl io::Write for Json<'_, '_> {
+            fn write(&mut self, json: &[u8]) -> io::Result<usize> {
+                // serde_json only splits its output between characters.
+                let text = std::str::from_utf8(json)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                self.0.write_str(text).map_err(io::Error::other)?;
+                Ok(json.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        serde_json::to_writer(Json(f), self).map_err(|_| fmt::Error)
     }
 }
 
@@ -437,8 +469,8 @@ impl<P: Property, E: Element> From<isize> for Value<'_, P, E> {
     }
 }
 
-impl<'ctx, P: Property, E: Element> From<ObjectAsVec<'ctx, P, E>> for Value<'ctx, P, E> {
-    fn from(val: ObjectAsVec<'ctx, P, E>) -> Self {
+impl<'ctx, P: Property, E: Element> From<Map<'ctx, P, E>> for Value<'ctx, P, E> {
+    fn from(val: Map<'ctx, P, E>) -> Self {
         Value::Object(val)
     }
 }
@@ -499,11 +531,12 @@ impl<'ctx, P: Property, E: Element> From<&'ctx serde_json::Value> for Value<'ctx
                 Value::Array(out)
             }
             serde_json::Value::Object(obj) => {
-                let mut ans = ObjectAsVec(Vec::with_capacity(obj.len()));
-                for (k, v) in obj {
-                    ans.insert(Key::Borrowed(k.as_str()), v);
-                }
-                Value::Object(ans)
+                // The keys of a `serde_json` object are unique.
+                Value::Object(
+                    obj.iter()
+                        .map(|(key, value)| (Key::Borrowed(key.as_str()), value.into()))
+                        .collect(),
+                )
             }
         }
     }
@@ -545,7 +578,7 @@ impl Property for Null {
 impl Element for Null {
     type Property = Null;
 
-    fn try_parse<P>(_: &Key<'_, Self::Property>, _: &str) -> Option<Self> {
+    fn try_parse(_: &Key<'_, Self::Property>, _: &str) -> Option<Self> {
         None
     }
 
@@ -567,7 +600,7 @@ impl Property for () {
 impl Element for () {
     type Property = ();
 
-    fn try_parse<P>(_: &Key<'_, Self::Property>, _: &str) -> Option<Self> {
+    fn try_parse(_: &Key<'_, Self::Property>, _: &str) -> Option<Self> {
         None
     }
 
@@ -628,6 +661,15 @@ mod tests {
         assert!(value.get("val3").as_i64().is_some());
 
         Ok(())
+    }
+
+    #[test]
+    fn displays_as_it_serializes() {
+        let json = r#"{"b":[1,-2,1.5,null,true],"a":{"é/~":"q\"\n"},"":""}"#;
+        let value: Value<'_, Null, Null> = serde_json::from_str(json).unwrap();
+        assert_eq!(value.to_string(), json);
+        assert_eq!(value.to_string(), serde_json::to_string(&value).unwrap());
+        assert_eq!(format!("{:>6}", Value::<Null, Null>::Bool(true)), "true");
     }
 
     #[test]

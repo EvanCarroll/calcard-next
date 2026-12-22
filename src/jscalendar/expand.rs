@@ -15,51 +15,110 @@
 
 use super::{
     JSCalendar, JSCalendarDateTime, JSCalendarId, JSCalendarProperty, JSCalendarType,
-    JSCalendarValue,
-    export::convert::{is_date_only, recurrence_rule},
-    patch,
+    JSCalendarValue, patch,
+    recurrence::{is_date_only, object_type, recurrence_rule},
+    upgrade::V1_RECURRENCE_RULES,
 };
 use crate::json::{Key, Map, Value};
 use crate::{
     common::timezone::{Tz, TzTimestamp},
-    datecalc::rrule::RRule,
-    error::{ExpandError, TypeError},
-    icalendar::dates::{
-        CalendarErrorType, CalendarEvent, Candidate, Length, Merge, Overlap, TimeOrDelta, Window,
-        rule_instances,
+    datecalc::{
+        expand::{Bounds, Candidate, Length, Overlap, Series, Window, rule_instances},
+        rrule::RRule,
     },
+    error::{CalendarErrorType, ExpandError, RRuleError, TypeError, ValidationError},
+    icalendar::dates::{CalendarEvent, TimeOrDelta},
 };
 use ahash::{AHashMap, AHashSet};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil};
-use std::{borrow::Cow, str::FromStr};
+use std::{str::FromStr, sync::Arc};
 
-type JSMap<'x, I, B> = Map<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;
+use super::JSMap;
 
 /// The result of [`JSCalendar::expand_between`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct JSCalendarExpand<'x, I: JSCalendarId, B: JSCalendarId> {
-    pub instances: Vec<JSCalendarInstance<'x, I, B>>,
+pub struct JSCalendarExpand<'a, 'x, I: JSCalendarId, B: JSCalendarId> {
+    pub instances: Vec<JSCalendarInstance<'a, 'x, I, B>>,
     pub errors: Vec<JSCalendarExpandError>,
 }
 
 /// One instance of an Event or Task.
+///
+/// It refers to the data it was expanded from, and builds the instance's
+/// object on request (see [`JSCalendarInstance::object`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct JSCalendarInstance<'x, I: JSCalendarId, B: JSCalendarId> {
+pub struct JSCalendarInstance<'a, 'x, I: JSCalendarId, B: JSCalendarId> {
     /// The index of the entry in the Group's `entries`, or 0 for a lone
     /// Event or Task.
     pub entry: usize,
     /// The recurrence id of the instance, as a LocalDateTime, or `None` for an
     /// entry that does not recur.
     pub recurrence_id: Option<JSCalendarDateTime>,
+    pub start: ZonedDateTime,
+    pub end: ZonedDateTime,
+    /// The data the entry is in.
+    source: Source<'a, 'x, I, B>,
+    /// Whether the entry's `recurrenceOverrides` has a patch for the
+    /// recurrence id that can be applied.
+    patched: bool,
+}
+
+/// The data an instance was expanded from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Source<'a, 'x, I: JSCalendarId, B: JSCalendarId> {
+    /// The object that was expanded. `version` is set if it is a lone Event
+    /// or Task without `version`, which is 1.0 data without anything to
+    /// upgrade: only its `version` becomes "2.0".
+    Given {
+        calendar: &'a JSCalendar<'x, I, B>,
+        version: bool,
+    },
+    /// The object that was expanded, upgraded from JSCalendar 1.0.
+    Upgraded(Arc<JSCalendar<'x, I, B>>),
+}
+
+impl<'x, I: JSCalendarId, B: JSCalendarId> JSCalendarInstance<'_, 'x, I, B> {
     /// The entry as this instance: its start (or due) shifted to the
     /// recurrence id and its override patch applied, without
     /// `recurrenceRule`, `recurrenceOverrides` and the other recurrence
-    /// properties.
-    pub object: JSCalendar<'x, I, B>,
-    pub start: ZonedDateTime,
-    pub end: ZonedDateTime,
+    /// properties. JSCalendar 1.0 data is upgraded.
+    ///
+    /// The object is built by each call, from a copy of the entry.
+    pub fn object(&self) -> JSCalendar<'x, I, B> {
+        let (calendar, version) = match &self.source {
+            Source::Given { calendar, version } => (*calendar, *version),
+            Source::Upgraded(calendar) => (&**calendar, false),
+        };
+        let Some((_, entry)) = entries(calendar)
+            .into_iter()
+            .find(|(index, _)| *index == self.entry)
+        else {
+            return JSCalendar::new(Value::Object(Map::from(Vec::new())));
+        };
+        let patch = match (
+            self.patched,
+            self.recurrence_id,
+            entry.get(&Key::Property(JSCalendarProperty::RecurrenceOverrides)),
+        ) {
+            (true, Some(recurrence_id), Some(Value::Object(overrides))) => {
+                match overrides.get(&Key::Property(JSCalendarProperty::DateTime(recurrence_id))) {
+                    Some(Value::Object(patch)) => Some(patch),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let version = version.then(|| {
+            (
+                Key::Property(JSCalendarProperty::Version),
+                Value::Str("2.0".into()),
+            )
+        });
+        let (object, _) = patch::occurrence_with(entry, version, self.recurrence_id, patch);
+        JSCalendar::new(Value::Object(object))
+    }
 }
 
 /// An error expanding an entry.
@@ -80,26 +139,40 @@ impl<'x, I: JSCalendarId, B: JSCalendarId> JSCalendar<'x, I, B> {
     /// `recurrenceOverrides`, minus the keys whose patch is `excluded`. Each
     /// instance is the entry with its start (or due) shifted to the recurrence
     /// id and the matching patch applied (RFC 8984, Section 4.3.5); the
-    /// patched start and length decide whether it is in the range. Objects
-    /// are built only for instances in the range.
+    /// patched start and length decide whether it is in the range. The
+    /// object of an instance is built when it is asked for (see
+    /// [`JSCalendarInstance::object`]).
     ///
     /// The time-range and `limit` rules are those of
     /// [`ICalendar::expand_dates_between`](crate::icalendar::ICalendar::expand_dates_between),
     /// and `default_tz` is the time zone of entries without `timeZone`.
-    /// JSCalendar 1.0 data is upgraded first (see [`JSCalendar::upgrade`]).
-    pub fn expand_between(
-        &self,
+    /// JSCalendar 1.0 data is upgraded first (see [`JSCalendar::upgrade`]);
+    /// the object is only copied for that if it has something to upgrade.
+    pub fn expand_between<'a>(
+        &'a self,
         default_tz: impl Into<Tz>,
         start: Timestamp,
         end: Timestamp,
         mut limit: usize,
-    ) -> JSCalendarExpand<'x, I, B> {
-        let calendar = if needs_upgrade(self) {
-            let mut upgraded = self.clone();
-            upgraded.upgrade();
-            Cow::Owned(upgraded)
-        } else {
-            Cow::Borrowed(self)
+    ) -> JSCalendarExpand<'a, 'x, I, B> {
+        let source = match upgrade_of(self) {
+            Upgrade::None => Source::Given {
+                calendar: self,
+                version: false,
+            },
+            Upgrade::Version => Source::Given {
+                calendar: self,
+                version: true,
+            },
+            Upgrade::Data => {
+                let mut upgraded = self.clone();
+                upgraded.upgrade();
+                Source::Upgraded(Arc::new(upgraded))
+            }
+        };
+        let calendar = match &source {
+            Source::Given { calendar, .. } => *calendar,
+            Source::Upgraded(calendar) => &**calendar,
         };
         let default_tz = default_tz.into();
         let window = Window { start, end };
@@ -116,15 +189,24 @@ impl<'x, I: JSCalendarId, B: JSCalendarId> JSCalendar<'x, I, B> {
             return result;
         }
 
-        for (index, entry) in entries(&calendar) {
+        for (index, entry) in entries(calendar) {
             if let Err(error) = expand_entry(
                 index,
                 entry,
                 default_tz,
                 window,
                 &mut limit,
-                &mut result.instances,
                 &mut result.errors,
+                |instance| {
+                    result.instances.push(JSCalendarInstance {
+                        entry: index,
+                        recurrence_id: instance.recurrence_id,
+                        start: instance.start,
+                        end: instance.end,
+                        source: source.clone(),
+                        patched: instance.patched,
+                    })
+                },
             ) {
                 result.errors.push(JSCalendarExpandError {
                     entry: Some(index),
@@ -140,6 +222,95 @@ impl<'x, I: JSCalendarId, B: JSCalendarId> JSCalendar<'x, I, B> {
     }
 }
 
+/// What [`JSCalendar::upgrade`] would change in an object.
+enum Upgrade {
+    /// Nothing: the object is not version 1.0.
+    None,
+    /// Only `version`, which a Group's entries do not have: set for a lone
+    /// Event or Task.
+    Version,
+    /// Maybe more.
+    Data,
+}
+
+/// What [`JSCalendar::upgrade`] would change in the object. An object
+/// without `version` is 1.0 (jscalendarbis, Section 3.1.2), but JMAP data,
+/// which has none, seldom has anything to upgrade.
+fn upgrade_of<I: JSCalendarId, B: JSCalendarId>(calendar: &JSCalendar<'_, I, B>) -> Upgrade {
+    let Value::Object(root) = calendar.as_value() else {
+        return Upgrade::None;
+    };
+    match root.get(&Key::Property(JSCalendarProperty::Version)) {
+        None if entries(calendar)
+            .into_iter()
+            .any(|(_, entry)| may_upgrade(entry)) =>
+        {
+            Upgrade::Data
+        }
+        None if object_type(root) == Some(JSCalendarType::Group) => Upgrade::None,
+        None => Upgrade::Version,
+        Some(Value::Str(version)) if version == "1.0" => Upgrade::Data,
+        Some(_) => Upgrade::None,
+    }
+}
+
+/// Whether an Event or Task has a property that [`JSCalendar::upgrade`]
+/// reads, and so may rewrite. Every step of the upgrade starts from one of
+/// them; without any, it leaves the entry as it is.
+fn may_upgrade<I: JSCalendarId, B: JSCalendarId>(entry: &JSMap<'_, I, B>) -> bool {
+    // `sendTo.imip` becomes `calendarAddress`, and ids in `delegatedTo`,
+    // `delegatedFrom` and `memberOf` become calendar addresses.
+    fn participants<I: JSCalendarId, B: JSCalendarId>(obj: &JSMap<'_, I, B>) -> bool {
+        match obj.get(&Key::Property(JSCalendarProperty::Participants)) {
+            Some(Value::Object(participants)) => participants.iter().any(|(_, participant)| {
+                participant.as_object().is_some_and(|participant| {
+                    [
+                        JSCalendarProperty::SendTo,
+                        JSCalendarProperty::DelegatedTo,
+                        JSCalendarProperty::DelegatedFrom,
+                        JSCalendarProperty::MemberOf,
+                    ]
+                    .into_iter()
+                    .any(|property| participant.contains_key(&Key::Property(property)))
+                })
+            }),
+            _ => false,
+        }
+    }
+    // A three-digit `#rgb` becomes `#rrggbb`.
+    fn color<I: JSCalendarId, B: JSCalendarId>(obj: &JSMap<'_, I, B>) -> bool {
+        matches!(
+            obj.get(&Key::Property(JSCalendarProperty::Color)),
+            Some(Value::Str(color)) if color.len() == 4 && color.starts_with('#')
+        )
+    }
+
+    entry.iter().any(|(key, value)| match (key, value) {
+        // `replyTo.imip` becomes `organizerCalendarAddress`.
+        (Key::Property(JSCalendarProperty::ReplyTo), _) => true,
+        // A Location with `relativeTo` may become `endTimeZone`.
+        (Key::Property(JSCalendarProperty::Locations), Value::Object(locations)) => {
+            locations.iter().any(|(_, location)| {
+                location.as_object().is_some_and(|location| {
+                    location.contains_key(&Key::Property(JSCalendarProperty::RelativeTo))
+                })
+            })
+        }
+        // Patches use the same definitions for participants and colors.
+        (Key::Property(JSCalendarProperty::RecurrenceOverrides), Value::Object(overrides)) => {
+            overrides.iter().any(|(_, patch)| {
+                patch
+                    .as_object()
+                    .is_some_and(|patch| participants(patch) || color(patch))
+            })
+        }
+        (Key::Property(_), _) => false,
+        // `recurrenceRules` with one rule becomes `recurrenceRule`.
+        (key, _) => key.to_cow() == V1_RECURRENCE_RULES[0],
+    }) || participants(entry)
+        || color(entry)
+}
+
 /// The index of the Group entry a type error is in, if it is in one.
 fn entry_of(error: &TypeError) -> Option<usize> {
     let mut parts = error.pointer().split('/');
@@ -149,19 +320,11 @@ fn entry_of(error: &TypeError) -> Option<usize> {
     }
 }
 
-/// Whether [`JSCalendar::upgrade`] could change the object.
-fn needs_upgrade<I: JSCalendarId, B: JSCalendarId>(calendar: &JSCalendar<'_, I, B>) -> bool {
-    match &calendar.0 {
-        Value::Object(root) => super::upgrade::is_v1(root),
-        _ => false,
-    }
-}
-
 /// The Event and Task entries, with their index.
 fn entries<'a, 'x, I: JSCalendarId, B: JSCalendarId>(
     calendar: &'a JSCalendar<'x, I, B>,
 ) -> Vec<(usize, &'a JSMap<'x, I, B>)> {
-    let Value::Object(root) = &calendar.0 else {
+    let Value::Object(root) = calendar.as_value() else {
         return Vec::new();
     };
     if object_type(root) == Some(JSCalendarType::Group) {
@@ -178,13 +341,6 @@ fn entries<'a, 'x, I: JSCalendarId, B: JSCalendarId>(
         }
     } else {
         vec![(0, root)]
-    }
-}
-
-fn object_type<I: JSCalendarId, B: JSCalendarId>(obj: &JSMap<'_, I, B>) -> Option<JSCalendarType> {
-    match obj.get(&Key::Property(JSCalendarProperty::Type))? {
-        Value::Element(JSCalendarValue::Type(typ)) => Some(*typ),
-        _ => None,
     }
 }
 
@@ -298,16 +454,25 @@ fn duration<I: JSCalendarId, B: JSCalendarId>(obj: &JSMap<'_, I, B>) -> Option<L
     }
 }
 
-/// Expands one entry into `instances`. An error that stops the whole entry is
-/// returned; others are pushed to `errors`.
-fn expand_entry<'x, I: JSCalendarId, B: JSCalendarId>(
+/// An instance of an entry, as [`expand_entry`] emits it.
+struct Placed {
+    recurrence_id: Option<JSCalendarDateTime>,
+    start: ZonedDateTime,
+    end: ZonedDateTime,
+    /// Whether the instance has a patch that can be applied.
+    patched: bool,
+}
+
+/// Expands one entry, calling `emit` with each instance. An error that stops
+/// the whole entry is returned; others are pushed to `errors`.
+fn expand_entry<I: JSCalendarId, B: JSCalendarId>(
     index: usize,
-    entry: &JSMap<'x, I, B>,
+    entry: &JSMap<'_, I, B>,
     default_tz: Tz,
     window: Window,
     limit: &mut usize,
-    instances: &mut Vec<JSCalendarInstance<'x, I, B>>,
     errors: &mut Vec<JSCalendarExpandError>,
+    mut emit: impl FnMut(Placed),
 ) -> Result<(), CalendarErrorType> {
     let is_task = match object_type(entry) {
         Some(JSCalendarType::Event) => false,
@@ -362,13 +527,46 @@ fn expand_entry<'x, I: JSCalendarId, B: JSCalendarId>(
     extra.sort_by_key(|candidate| candidate.start.timestamp());
 
     let rule = match entry.get(&Key::Property(JSCalendarProperty::RecurrenceRule)) {
-        Some(Value::Object(rule)) => RRule::from_floating_ical(
-            &recurrence_rule(rule, anchor.tz, is_date_only(entry, true)).0,
-        ),
+        Some(Value::Object(rule)) => {
+            // Without its limit or a filter the rule would generate other
+            // instances.
+            let mut invalid = None;
+            let rule = recurrence_rule(rule, anchor.tz, anchor.is_date, |key, value| {
+                if invalid.is_none()
+                    && matches!(
+                        key,
+                        JSCalendarProperty::Count
+                            | JSCalendarProperty::Interval
+                            | JSCalendarProperty::ByDay
+                            | JSCalendarProperty::ByHour
+                            | JSCalendarProperty::ByMinute
+                            | JSCalendarProperty::ByMonth
+                            | JSCalendarProperty::ByMonthDay
+                            | JSCalendarProperty::BySecond
+                            | JSCalendarProperty::BySetPosition
+                            | JSCalendarProperty::ByWeekNo
+                            | JSCalendarProperty::ByYearDay
+                    )
+                    && !value.is_null()
+                {
+                    invalid = Some(ValidationError::InvalidFieldValue {
+                        field: key.to_cow().into_owned(),
+                        value: value.to_string(),
+                    });
+                }
+            });
+            match invalid {
+                Some(invalid) => Some(Err(RRuleError::from(invalid).into())),
+                None => RRule::from_ical(&rule).map(Ok),
+            }
+        }
         _ => None,
     };
     let recurs = rule.is_some() || !patches.is_empty() || !excluded.is_empty();
-    let rule = match rule.map(|rule| rule_instances(rule, anchor.local, anchor.tz)) {
+    let rule = rule.map(|rule: Result<_, CalendarErrorType>| {
+        rule.and_then(|rule| rule_instances(rule, anchor.local, anchor.tz, false))
+    });
+    let rule = match rule {
         Some(Ok(rule)) => Some(rule),
         Some(Err(error)) => {
             // The rule is unusable; the start and the overrides still define
@@ -381,18 +579,6 @@ fn expand_entry<'x, I: JSCalendarId, B: JSCalendarId>(
         }
         None => None,
     };
-    let rule: Box<dyn Iterator<Item = Candidate>> = match rule {
-        Some(rule) => Box::new(rule),
-        None => Box::new(std::iter::once(Candidate {
-            start: first,
-            local: Some(anchor.local),
-            end: None,
-        })),
-    };
-    let candidates = Merge {
-        a: rule.peekable(),
-        b: extra.into_iter().peekable(),
-    };
 
     // A patched start can move an instance from after the range into it, so
     // iteration continues until no patch could.
@@ -404,15 +590,33 @@ fn expand_entry<'x, I: JSCalendarId, B: JSCalendarId>(
         })
         .max()
         .unwrap_or(SignedDuration::ZERO);
-    let stop = window.end.checked_add(lookahead).unwrap_or(Timestamp::MAX);
+    let bounds = Bounds {
+        stop: window.end.checked_add(lookahead).unwrap_or(Timestamp::MAX),
+        // The rule need not generate the instances that end before the
+        // range: an instance with a patch, which may be anywhere, is also
+        // generated by its key, at the same instant in the same time zone.
+        skip: anchor
+            .length
+            .at_most()
+            .and_then(|longest| window.rule_start(SignedDuration::ZERO, longest, anchor.overlap))
+            .map(|from| (from, Vec::new())),
+    };
 
-    for candidate in candidates {
+    let abandoned = Series {
+        rule,
+        lone: Some(Candidate {
+            start: first,
+            local: Some(anchor.local),
+            end: None,
+        }),
+        extra: extra.into_iter(),
+    }
+    // As in iCalendar expansion, `limit` caps the instances of recurring
+    // entries.
+    .expand(bounds, recurs.then_some(limit), |candidate| {
         let original = candidate.start;
-        if (recurs && *limit == 0) || original.timestamp() >= stop {
-            break;
-        }
         if excluded.contains(&original.timestamp()) {
-            continue;
+            return false;
         }
         // The recurrence id is the key of the instance's patch, else the local
         // date-time the rule generated.
@@ -427,41 +631,43 @@ fn expand_entry<'x, I: JSCalendarId, B: JSCalendarId>(
             }
         };
         let Some(rid_local) = rid.to_naive_date_time() else {
-            continue;
+            return false;
         };
         let Some((start, end)) = placement(&anchor, &original, rid_local, patch) else {
-            continue;
+            return false;
         };
         let Some(end) = end.end_of(&start) else {
-            continue;
+            return false;
         };
         let event = CalendarEvent::new(0, start, TimeOrDelta::Time(end));
         if !window.contains(&event, anchor.overlap) {
-            continue;
-        }
-        // As in iCalendar expansion, `limit` caps the instances of recurring
-        // entries.
-        if recurs {
-            *limit -= 1;
+            return false;
         }
 
-        let recurrence_id = recurs.then_some(rid);
-        let (object, error) = patch::occurrence(entry, recurrence_id, patch);
+        // A patch that cannot be applied is left out of the instance.
+        let error = patch.and_then(|patch| patch::occurrence_patch_error(entry, patch));
+        let patched = patch.is_some() && error.is_none();
         if let Some(error) = error {
             errors.push(JSCalendarExpandError {
                 entry: Some(index),
                 error: error.into(),
             });
         }
-        let Some(event) = event.try_into_date_time() else {
-            continue;
-        };
-        instances.push(JSCalendarInstance {
-            entry: index,
-            recurrence_id,
-            object: JSCalendar(Value::Object(object)),
-            start: event.start,
-            end: event.end,
+        if let Some(event) = event.try_into_date_time() {
+            emit(Placed {
+                recurrence_id: recurs.then_some(rid),
+                start: event.start,
+                end: event.end,
+                patched,
+            });
+        }
+        true
+    });
+
+    if abandoned {
+        errors.push(JSCalendarExpandError {
+            entry: Some(index),
+            error: CalendarErrorType::RRuleSearchAbandoned.into(),
         });
     }
     Ok(())

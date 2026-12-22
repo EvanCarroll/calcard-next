@@ -17,75 +17,147 @@ use super::{
     upgrade::V1_RECURRENCE_RULES,
 };
 use crate::error::PatchError;
-use crate::json::{JsonPointer, JsonPointerItem, Key, Map, Value};
+use crate::json::{JsonPointer, JsonPointerItem, Key, Map, Value, decimal};
+use std::cmp::Ordering;
 
-type JSValue<'x, I, B> = Value<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;
-type JSMap<'x, I, B> = Map<'x, JSCalendarProperty<I>, JSCalendarValue<I, B>>;
-type JSKey<'x, I> = Key<'x, JSCalendarProperty<I>>;
+use super::{JSKey, JSMap, JSValue};
 
-#[derive(Debug, Clone)]
-enum Segment<I: JSCalendarId> {
-    Key(JSKey<'static, I>),
+type JSItem<I> = JsonPointerItem<JSCalendarProperty<I>>;
+
+/// The path a PatchObject key refers to.
+enum Path<'p, 'x, I: JSCalendarId> {
+    /// A property of the patched object.
+    Key(&'p JSKey<'x, I>),
+    /// A pointer of one or more parts, none of them the root or a wildcard.
+    Pointer(&'p [JSItem<I>]),
+}
+
+impl<I: JSCalendarId> Clone for Path<'_, '_, I> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<I: JSCalendarId> Copy for Path<'_, '_, I> {}
+
+/// One part of a [`Path`].
+enum Segment<'p, I: JSCalendarId> {
+    Key(&'p JSKey<'p, I>),
     Index(u64),
 }
 
-impl<I: JSCalendarId> Segment<I> {
-    fn as_string(&self) -> String {
+impl<I: JSCalendarId> Segment<'_, I> {
+    /// Calls `f` with the text of the part: a number in an object is the
+    /// key with its digits, so parts are compared by their text.
+    fn with_str<R>(&self, f: impl FnOnce(&str) -> R) -> R {
         match self {
-            Segment::Key(key) => key.to_string().into_owned(),
-            Segment::Index(index) => index.to_string(),
+            Segment::Key(key) => key.with_str(f),
+            Segment::Index(index) => f(decimal(*index, &mut [0; 20])),
         }
     }
 
-    fn to_key(&self) -> JSKey<'static, I> {
-        match self {
-            Segment::Key(key) => key.clone(),
-            Segment::Index(index) => Key::Owned(index.to_string()),
-        }
-    }
-
-    fn as_index(&self) -> Option<usize> {
-        match self {
-            Segment::Index(index) => usize::try_from(*index).ok(),
-            Segment::Key(key) => key.to_string().parse().ok(),
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Segment::Key(a), Segment::Key(b)) => a.cmp(b),
+            (a, b) => a.with_str(|a| b.with_str(|b| a.cmp(b))),
         }
     }
 }
 
-/// The path a PatchObject key refers to.
-fn segments<I: JSCalendarId>(key: &JSKey<'_, I>) -> Result<Vec<Segment<I>>, PatchError> {
-    match key {
-        Key::Property(JSCalendarProperty::Pointer(pointer)) => {
-            let mut segments = Vec::with_capacity(pointer.len());
-            for item in pointer.iter() {
-                match item {
-                    JsonPointerItem::Root => {}
-                    JsonPointerItem::Key(key) => segments.push(Segment::Key(key.clone())),
-                    JsonPointerItem::Number(index) => segments.push(Segment::Index(*index)),
-                    JsonPointerItem::Wildcard => {
-                        return Err(PatchError::InvalidPointer(pointer.to_string()));
+impl<'p, 'x, I: JSCalendarId> Path<'p, 'x, I> {
+    /// The path of a PatchObject key.
+    fn new(key: &'p JSKey<'x, I>) -> Result<Self, PatchError> {
+        let Key::Property(JSCalendarProperty::Pointer(pointer)) = key else {
+            return Ok(Path::Key(key));
+        };
+        let mut items = pointer.as_slice();
+        while let Some((JsonPointerItem::Root, rest)) = items.split_first() {
+            items = rest;
+        }
+        let valid = !items.is_empty()
+            && items
+                .iter()
+                .all(|item| matches!(item, JsonPointerItem::Key(_) | JsonPointerItem::Number(_)));
+        if valid {
+            Ok(Path::Pointer(items))
+        } else {
+            Err(PatchError::InvalidPointer(pointer.to_string()))
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Path::Key(_) => 1,
+            Path::Pointer(items) => items.len(),
+        }
+    }
+
+    fn segments(&self) -> impl Iterator<Item = Segment<'p, I>> {
+        let (key, items): (_, &'p [JSItem<I>]) = match *self {
+            Path::Key(key) => (Some(Segment::Key(key)), &[]),
+            Path::Pointer(items) => (None, items),
+        };
+        key.into_iter()
+            .chain(items.iter().filter_map(|item| match item {
+                JsonPointerItem::Key(key) => Some(Segment::Key(key)),
+                JsonPointerItem::Number(index) => Some(Segment::Index(*index)),
+                JsonPointerItem::Root | JsonPointerItem::Wildcard => None,
+            }))
+    }
+
+    /// Orders paths part by part, a path before the ones it is a prefix of.
+    fn cmp(&self, other: &Self) -> Ordering {
+        let mut others = other.segments();
+        for segment in self.segments() {
+            match others.next() {
+                Some(other) => match segment.cmp(&other) {
+                    Ordering::Equal => {}
+                    order => return order,
+                },
+                None => return Ordering::Greater,
+            }
+        }
+        if others.next().is_some() {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        }
+    }
+
+    /// Whether one of the paths is a prefix of the other, or they are equal.
+    fn overlaps(&self, other: &Self) -> bool {
+        self.segments()
+            .zip(other.segments())
+            .all(|(a, b)| a.cmp(&b) == Ordering::Equal)
+    }
+
+    /// The path as a JSON pointer, for an error.
+    fn pointer(&self) -> String {
+        let mut pointer = String::new();
+        for (position, segment) in self.segments().enumerate() {
+            if position > 0 {
+                pointer.push('/');
+            }
+            segment.with_str(|text| {
+                for c in text.chars() {
+                    match c {
+                        '~' => pointer.push_str("~0"),
+                        '/' => pointer.push_str("~1"),
+                        c => pointer.push(c),
                     }
                 }
-            }
-            if segments.is_empty() {
-                Err(PatchError::InvalidPointer(pointer.to_string()))
-            } else {
-                Ok(segments)
-            }
+            });
         }
-        key => Ok(vec![Segment::Key(key.to_owned())]),
+        pointer
     }
-}
-
-fn path_string<I: JSCalendarId>(path: &[Segment<I>]) -> String {
-    JsonPointer::<JSCalendarProperty<I>>::encode(path.iter().map(Segment::as_string))
 }
 
 /// Applies `patch` to `target`.
 ///
 /// Pointers are applied in order. The patch is rejected, and `target` left
 /// unchanged, if a pointer is a prefix of another, if a parent along a pointer
-/// does not exist, or if it would insert or remove an array member.
+/// does not exist, or if it would insert or remove an array member. A member
+/// that is removed leaves the others in their order.
 pub fn apply_patch<'x, I: JSCalendarId, B: JSCalendarId>(
     target: &mut JSMap<'x, I, B>,
     patch: &JSMap<'x, I, B>,
@@ -93,46 +165,81 @@ pub fn apply_patch<'x, I: JSCalendarId, B: JSCalendarId>(
     apply_entries(target, patch.iter())
 }
 
+/// The shorter of the first two paths, in the order of the patch, of which
+/// one is a prefix of the other (or its duplicate).
+fn conflict<'a, 'p, 'x, I: JSCalendarId>(
+    paths: &'a [Path<'p, 'x, I>],
+) -> Option<&'a Path<'p, 'x, I>> {
+    // With many paths, most patches are first found to have no conflict by
+    // sorting: a path that is a prefix of another is then next to one.
+    if paths.len() > 8 {
+        let mut sorted = paths.to_vec();
+        sorted.sort_unstable_by(Path::cmp);
+        if !sorted
+            .windows(2)
+            .any(|pair| matches!(pair, [a, b] if a.overlaps(b)))
+        {
+            return None;
+        }
+    }
+    paths.iter().enumerate().find_map(|(position, a)| {
+        paths
+            .iter()
+            .skip(position + 1)
+            .find(|b| a.overlaps(b))
+            .map(|b| if a.len() <= b.len() { a } else { b })
+    })
+}
+
 fn apply_entries<'p, 'x: 'p, I: JSCalendarId + 'p, B: JSCalendarId + 'p>(
     target: &mut JSMap<'x, I, B>,
     patch: impl Iterator<Item = (&'p JSKey<'x, I>, &'p JSValue<'x, I, B>)>,
 ) -> Result<(), PatchError> {
-    let mut paths = Vec::new();
+    let (paths, values) = checked_paths(target, patch, false)?;
+    for (path, value) in paths.iter().zip(values) {
+        apply_one(target, path, value.clone())?;
+    }
+    Ok(())
+}
+
+/// The paths of a patch, and the value to set at each.
+type Paths<'p, 'x, I, B> = (Vec<Path<'p, 'x, I>>, Vec<&'p JSValue<'x, I, B>>);
+
+/// The paths of `patch`, if the patch can be applied to `target`, or to
+/// `target` without its recurrence properties if `as_occurrence` is set.
+fn checked_paths<'p, 'x: 'p, I: JSCalendarId + 'p, B: JSCalendarId + 'p>(
+    target: &JSMap<'x, I, B>,
+    patch: impl Iterator<Item = (&'p JSKey<'x, I>, &'p JSValue<'x, I, B>)>,
+    as_occurrence: bool,
+) -> Result<Paths<'p, 'x, I, B>, PatchError> {
+    let mut paths = Vec::with_capacity(patch.size_hint().0);
+    let mut values = Vec::with_capacity(paths.capacity());
     for (key, value) in patch {
-        paths.push((segments(key)?, value));
+        paths.push(Path::new(key)?);
+        values.push(value);
     }
 
     // No pointer may be a prefix of another (including a duplicate).
-    let strings = paths
-        .iter()
-        .map(|(path, _)| path.iter().map(Segment::as_string).collect::<Vec<_>>())
-        .collect::<Vec<_>>();
-    for (pos, a) in strings.iter().enumerate() {
-        for b in strings.iter().skip(pos + 1) {
-            let shorter = a.len().min(b.len());
-            if a[..shorter] == b[..shorter] {
-                return Err(PatchError::Conflict(
-                    JsonPointer::<JSCalendarProperty<I>>::encode(if a.len() <= b.len() {
-                        a
-                    } else {
-                        b
-                    }),
-                ));
-            }
-        }
+    if let Some(path) = conflict(&paths) {
+        return Err(PatchError::Conflict(path.pointer()));
     }
 
     // The pointers do not overlap, so the parents of each one are the same
     // before and after the others are applied: checking every pointer against
     // the unmodified target is exact, and the patch is then applied in place
-    // without failing half-way.
-    for (path, value) in &paths {
+    // without failing half-way. A property of the target itself needs no
+    // check.
+    for (path, value) in paths.iter().zip(&values) {
+        // An occurrence has no recurrence properties to point into.
+        if as_occurrence
+            && let Path::Pointer([JsonPointerItem::Key(first), _, ..]) = path
+            && is_recurrence_property(first)
+        {
+            return Err(PatchError::MissingParent(path.pointer()));
+        }
         check_one(target, path, value)?;
     }
-    for (path, value) in paths {
-        apply_one(target, &path, value.clone())?;
-    }
-    Ok(())
+    Ok((paths, values))
 }
 
 /// Whether `key` is a recurrence property of the main object, which an
@@ -143,7 +250,7 @@ pub(crate) fn is_recurrence_property<I: JSCalendarId>(key: &JSKey<'_, I>) -> boo
             property,
             JSCalendarProperty::RecurrenceRule | JSCalendarProperty::RecurrenceOverrides
         ),
-        key => V1_RECURRENCE_RULES.contains(&key.to_string().as_ref()),
+        key => V1_RECURRENCE_RULES.contains(&key.to_cow().as_ref()),
     }
 }
 
@@ -173,11 +280,22 @@ pub(crate) fn occurrence<'x, I: JSCalendarId, B: JSCalendarId>(
     recurrence_id: Option<JSCalendarDateTime>,
     patch: Option<&JSMap<'x, I, B>>,
 ) -> (JSMap<'x, I, B>, Option<PatchError>) {
+    occurrence_with(entry, None, recurrence_id, patch)
+}
+
+/// [`occurrence`], of `entry` with the property `added` after its own.
+pub(crate) fn occurrence_with<'x, I: JSCalendarId, B: JSCalendarId>(
+    entry: &JSMap<'x, I, B>,
+    added: Option<(JSKey<'x, I>, JSValue<'x, I, B>)>,
+    recurrence_id: Option<JSCalendarDateTime>,
+    patch: Option<&JSMap<'x, I, B>>,
+) -> (JSMap<'x, I, B>, Option<PatchError>) {
     let mut object = Map::from(
         entry
             .iter()
             .filter(|(key, _)| !is_recurrence_property(key))
             .map(|(key, value)| (key.clone(), value.clone()))
+            .chain(added)
             .collect::<Vec<_>>(),
     );
     if let Some(recurrence_id) = recurrence_id {
@@ -193,97 +311,114 @@ pub(crate) fn occurrence<'x, I: JSCalendarId, B: JSCalendarId>(
     (object, error)
 }
 
-/// The object or array that holds the last segment of `path`.
-fn parent<'a, 'x, I: JSCalendarId, B: JSCalendarId>(
-    root: &'a JSMap<'x, I, B>,
-    parents: &[Segment<I>],
-) -> Option<ParentRef<'a, 'x, I, B>> {
-    let mut current = ParentRef::Object(root);
-    for segment in parents {
-        let next = match current {
-            ParentRef::Object(map) => map.get(&segment.to_key()),
-            ParentRef::Array(array) => segment.as_index().and_then(|index| array.get(index)),
-        }?;
-        current = match next {
-            Value::Object(map) => ParentRef::Object(map),
-            Value::Array(array) => ParentRef::Array(array),
-            _ => return None,
-        };
-    }
-    Some(current)
-}
-
-enum ParentRef<'a, 'x, I: JSCalendarId, B: JSCalendarId> {
-    Object(&'a JSMap<'x, I, B>),
-    Array(&'a Vec<JSValue<'x, I, B>>),
+/// Why `patch` cannot be applied to an occurrence of `entry`, if it cannot:
+/// the error [`occurrence`] returns, without building the occurrence.
+pub(crate) fn occurrence_patch_error<'x, I: JSCalendarId, B: JSCalendarId>(
+    entry: &JSMap<'x, I, B>,
+    patch: &JSMap<'x, I, B>,
+) -> Option<PatchError> {
+    // Shifting the start (or due) to the recurrence id sets a date-time,
+    // which no pointer goes through.
+    checked_paths(
+        entry,
+        patch.iter().filter(|(key, _)| is_allowed_in_override(key)),
+        true,
+    )
+    .err()
 }
 
 /// Whether `value` can be set at `path` in `root`: every parent exists, and
 /// an array member is replaced, not inserted or removed.
 fn check_one<I: JSCalendarId, B: JSCalendarId>(
     root: &JSMap<'_, I, B>,
-    path: &[Segment<I>],
+    path: &Path<'_, '_, I>,
     value: &JSValue<'_, I, B>,
 ) -> Result<(), PatchError> {
-    let (last, parents) = path
-        .split_last()
-        .ok_or_else(|| PatchError::InvalidPointer(String::new()))?;
-    match parent(root, parents) {
-        Some(ParentRef::Object(_)) => Ok(()),
-        Some(ParentRef::Array(array))
+    let Path::Pointer([parents @ .., last]) = path else {
+        return Ok(());
+    };
+    if parents.is_empty() {
+        return Ok(());
+    }
+    match root.at(parents) {
+        Some(Value::Object(_)) => Ok(()),
+        Some(Value::Array(array))
             if !value.is_null() && last.as_index().is_some_and(|index| index < array.len()) =>
         {
             Ok(())
         }
-        Some(ParentRef::Array(_)) => Err(PatchError::ArrayChange(path_string(path))),
-        None => Err(PatchError::MissingParent(path_string(path))),
+        Some(Value::Array(_)) => Err(PatchError::ArrayChange(path.pointer())),
+        _ => Err(PatchError::MissingParent(path.pointer())),
     }
 }
 
 /// Sets `value` at `path`. This only fails for a path [`check_one`] rejects.
 fn apply_one<'x, I: JSCalendarId, B: JSCalendarId>(
     root: &mut JSMap<'x, I, B>,
-    path: &[Segment<I>],
+    path: &Path<'_, 'x, I>,
     value: JSValue<'x, I, B>,
 ) -> Result<(), PatchError> {
-    let Some((last, parents)) = path.split_last() else {
-        return Err(PatchError::InvalidPointer(path_string(path)));
-    };
-    let mut current = ParentMut::Object(root);
-    for segment in parents {
-        let next = match current {
-            ParentMut::Object(map) => map.get_mut(&segment.to_key()),
-            ParentMut::Array(array) => segment.as_index().and_then(|index| array.get_mut(index)),
-        };
-        current = match next {
-            Some(Value::Object(map)) => ParentMut::Object(map),
-            Some(Value::Array(array)) => ParentMut::Array(array),
-            _ => return Err(PatchError::MissingParent(path_string(path))),
-        };
-    }
-
-    match current {
-        ParentMut::Object(map) => {
-            let key = last.to_key();
-            if value.is_null() {
-                map.remove(&key);
-            } else if let Some(existing) = map.get_mut(&key) {
-                *existing = value;
-            } else {
-                map.insert_unchecked(key, value);
-            }
+    let (parents, last) = match path {
+        Path::Key(key) => {
+            let position = root.position(key);
+            set_member(root, position, || (*key).clone(), value);
+            return Ok(());
         }
-        ParentMut::Array(array) => match last.as_index().and_then(|index| array.get_mut(index)) {
-            Some(existing) => *existing = value,
-            None => return Err(PatchError::ArrayChange(path_string(path))),
+        Path::Pointer([parents @ .., last]) => (parents, last),
+        Path::Pointer([]) => return Err(PatchError::InvalidPointer(String::new())),
+    };
+    let parent = if parents.is_empty() {
+        root
+    } else {
+        match root.at_mut(parents) {
+            Some(Value::Object(map)) => map,
+            Some(Value::Array(array)) => {
+                return match last.as_index().and_then(|index| array.get_mut(index)) {
+                    Some(existing) => {
+                        *existing = value;
+                        Ok(())
+                    }
+                    None => Err(PatchError::ArrayChange(path.pointer())),
+                };
+            }
+            _ => return Err(PatchError::MissingParent(path.pointer())),
+        }
+    };
+    let position = parent.position_at(last);
+    set_member(
+        parent,
+        position,
+        || match last {
+            JsonPointerItem::Key(key) => key.clone(),
+            JsonPointerItem::Number(index) => Key::Owned(index.to_string()),
+            JsonPointerItem::Root | JsonPointerItem::Wildcard => Key::Borrowed(""),
         },
-    }
+        value,
+    );
     Ok(())
 }
 
-enum ParentMut<'a, 'x, I: JSCalendarId, B: JSCalendarId> {
-    Object(&'a mut JSMap<'x, I, B>),
-    Array(&'a mut Vec<JSValue<'x, I, B>>),
+/// Sets the member at `position` of `map` to `value`, or removes it if
+/// `value` is null. A member that `map` does not have is added with `key`.
+fn set_member<'x, I: JSCalendarId, B: JSCalendarId>(
+    map: &mut JSMap<'x, I, B>,
+    position: Option<usize>,
+    key: impl FnOnce() -> JSKey<'x, I>,
+    value: JSValue<'x, I, B>,
+) {
+    let members = map.as_mut_vec();
+    match (position, value) {
+        (Some(position), Value::Null) => {
+            members.remove(position);
+        }
+        (Some(position), value) => {
+            if let Some(member) = members.get_mut(position) {
+                member.1 = value;
+            }
+        }
+        (None, Value::Null) => {}
+        (None, value) => members.push((key(), value)),
+    }
 }
 
 /// Computes the PatchObject that transforms `base` into `target`.
@@ -309,19 +444,21 @@ fn diff_into<'x, I: JSCalendarId, B: JSCalendarId>(
     prefix: &mut Vec<JsonPointerItem<JSCalendarProperty<I>>>,
     patch: &mut JSMap<'x, I, B>,
 ) {
+    let mut in_target = target.lookup();
     for (key, _) in base.iter() {
-        if target.get(key).is_none() {
+        if in_target.get(key).is_none() {
             patch.insert_unchecked(patch_key(prefix, key), Value::Null);
         }
     }
 
+    let mut in_base = base.lookup();
     for (key, target_value) in target.iter() {
-        match (base.get(key), target_value) {
+        match (in_base.get(key), target_value) {
             (Some(base_value), _) if value_eq(base_value, target_value) => {}
             (Some(Value::Object(base_obj)), Value::Object(target_obj))
                 if is_pointer_safe(base_obj) && is_pointer_safe(target_obj) =>
             {
-                prefix.push(JsonPointerItem::Key(key.to_owned()));
+                prefix.push(JsonPointerItem::Key(key.to_static()));
                 let mut sub = Map::from(Vec::new());
                 diff_into(base_obj, target_obj, prefix, &mut sub);
                 prefix.pop();
@@ -346,7 +483,7 @@ fn patch_key<'x, I: JSCalendarId>(
         key.clone()
     } else {
         let mut items = prefix.to_vec();
-        items.push(JsonPointerItem::Key(key.to_owned()));
+        items.push(JsonPointerItem::Key(key.to_static()));
         Key::Property(JSCalendarProperty::Pointer(JsonPointer::new(items)))
     }
 }
@@ -356,7 +493,7 @@ fn patch_key<'x, I: JSCalendarId>(
 fn is_pointer_safe<I: JSCalendarId, B: JSCalendarId>(map: &JSMap<'_, I, B>) -> bool {
     map.iter().all(|(key, _)| {
         !matches!(key, Key::Property(JSCalendarProperty::Pointer(_))) && {
-            let key = key.to_string();
+            let key = key.to_cow();
             !key.is_empty() && !key.contains(['/', '~', '*'])
         }
     })
@@ -369,9 +506,10 @@ pub(crate) fn value_eq<I: JSCalendarId, B: JSCalendarId>(
 ) -> bool {
     match (a, b) {
         (Value::Object(a), Value::Object(b)) => {
+            let mut in_b = b.lookup();
             a.len() == b.len()
                 && a.iter()
-                    .all(|(key, a)| b.get(key).is_some_and(|b| value_eq(a, b)))
+                    .all(|(key, a)| in_b.get(key).is_some_and(|b| value_eq(a, b)))
         }
         (Value::Array(a), Value::Array(b)) => {
             a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| value_eq(a, b))
@@ -488,6 +626,44 @@ mod tests {
     }
 
     #[test]
+    fn an_array_index_has_no_leading_zeros() {
+        assert!(matches!(
+            patched(r#"{"keywords2": ["a", "b"]}"#, r#"{"keywords2/01": "c"}"#),
+            Err(PatchError::ArrayChange(_))
+        ));
+    }
+
+    #[test]
+    fn removing_a_member_keeps_the_order_of_the_others() {
+        let mut base = object(r#"{"a": 1, "b": 2, "c": 3, "d": {"x": 1, "y": 2, "z": 3}}"#);
+        apply_patch(&mut base, &object(r#"{"b": null, "d/x": null, "e": 5}"#)).unwrap();
+        assert_eq!(
+            serde_json::to_string(&Value::Object(base)).unwrap(),
+            r#"{"a":1,"c":3,"d":{"y":2,"z":3},"e":5}"#
+        );
+    }
+
+    #[test]
+    fn finds_a_conflict_among_many_pointers() {
+        let base = r#"{"m": {"a": {}, "1": {"x": 1}}}"#;
+        let members = (0..20)
+            .map(|n| format!(r#""p{n}": {n}, "m/a/k{n}": {n}"#))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(patched(base, &format!("{{{members}}}")).is_ok());
+        for (extra, pointer) in [
+            (r#""m/a": null"#, "m/a"),
+            (r#""p7": null"#, "p7"),
+            (r#""m/1": 1, "m/1/x": 2"#, "m/1"),
+        ] {
+            match patched(base, &format!("{{{members}, {extra}}}")) {
+                Err(PatchError::Conflict(conflict)) => assert_eq!(conflict, pointer),
+                other => panic!("{extra}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn rejects_missing_parents_and_prefix_conflicts() {
         assert!(matches!(
             patched(r#"{"title": "A"}"#, r#"{"locations/a/name": "x"}"#),
@@ -558,6 +734,44 @@ mod tests {
         let mut rebuilt = base.clone();
         apply_patch(&mut rebuilt, &patch).unwrap();
         assert!(value_eq(&Value::Object(rebuilt), &Value::Object(target)));
+    }
+
+    #[test]
+    fn diff_of_large_objects_in_another_order() {
+        let member = |n: usize| format!(r#""k{n}": {{"name": "n{n}", "x": {n}}}"#);
+        let base = (0..100).map(member).collect::<Vec<_>>().join(", ");
+        let target = (0..100)
+            .rev()
+            .filter(|n| *n != 40)
+            .map(|n| {
+                if n == 7 {
+                    r#""k7": {"name": "new", "x": 7}"#.to_string()
+                } else {
+                    member(n)
+                }
+            })
+            .chain([r#""added": 1"#.to_string()])
+            .collect::<Vec<_>>()
+            .join(", ");
+        let base = object(&format!(r#"{{"title": "S", "locations": {{{base}}}}}"#));
+        let target = object(&format!(r#"{{"locations": {{{target}}}, "title": "S"}}"#));
+
+        let patch = diff(&base, &target);
+        assert_eq!(
+            json(patch.clone()),
+            serde_json::json!({
+                "locations/k40": null,
+                "locations/k7/name": "new",
+                "locations/added": 1
+            })
+        );
+        let mut rebuilt = base.clone();
+        apply_patch(&mut rebuilt, &patch).unwrap();
+        assert!(value_eq(
+            &Value::Object(rebuilt),
+            &Value::Object(target.clone())
+        ));
+        assert!(!value_eq(&Value::Object(base), &Value::Object(target)));
     }
 
     #[test]

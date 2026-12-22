@@ -98,9 +98,87 @@ impl<I: JSCalendarId, B: JSCalendarId> JSCalendar<'_, I, B> {
     /// know is accepted, as the specification requires. The other properties
     /// of each type are not checked.
     ///
-    /// [`JSCalendar::parse`], [`JSCalendar::into_icalendar`] and
-    /// [`JSCalendar::expand_between`] run this check.
+    /// [`JSCalendar::parse`] runs this check. [`JSCalendar::into_icalendar`]
+    /// and [`JSCalendar::expand_between`] run it for a value that was not
+    /// parsed, or that changed since: one from [`JSCalendar::new`] or an
+    /// iCalendar conversion, one changed through
+    /// [`JSCalendar::as_value_mut`], and one whose upgrade from 1.0 moved an
+    /// object to a property with a type (see [`JSCalendar::upgrade`]). A
+    /// value that already passed is not checked again, here or there.
     pub fn validate(&self) -> Result<(), TypeError> {
-        jstype::validate::<CalendarSchema<I, B>>(&self.0)
+        if self.is_type_checked() {
+            Ok(())
+        } else {
+            jstype::validate::<CalendarSchema<I, B>>(self.as_value())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::jscalendar::JSCalendar;
+    use crate::json::{Key, Value};
+
+    type Calendar<'x> = JSCalendar<'x, String, String>;
+
+    const V2: &str = r#"{"@type": "Event", "version": "2.0", "uid": "a",
+        "start": "2026-01-01T00:00:00",
+        "recurrenceRule": {"@type": "RecurrenceRule", "frequency": "daily"}}"#;
+    const V1_RULE: &str = r#"{"@type": "Event", "uid": "a", "start": "2026-01-01T00:00:00",
+        "recurrenceRules": [{"@type": "RecurrenceRule", "frequency": "daily"}]}"#;
+    const V1_BAD_RULE: &str = r#"{"@type": "Event", "uid": "a", "start": "2026-01-01T00:00:00",
+        "recurrenceRules": [{"@type": "Link", "frequency": "daily"}]}"#;
+    const V1_PLAIN: &str = r##"{"@type": "Event", "uid": "a", "start": "2026-01-01T00:00:00",
+        "color": "#abc", "replyTo": {"imip": "mailto:a@example.com"}}"##;
+
+    /// The check runs in `parse`, and is not due again until the value
+    /// changes.
+    #[test]
+    fn parsed_value_is_checked_once() {
+        let calendar = Calendar::parse(V2).unwrap();
+        assert!(calendar.is_type_checked());
+        assert!(calendar.clone().is_type_checked());
+
+        let unparsed = Calendar::new(Value::parse_json(V2).unwrap());
+        assert!(!unparsed.is_type_checked());
+        assert_eq!(unparsed, calendar);
+    }
+
+    #[test]
+    fn mutable_access_makes_the_check_due() {
+        let mut calendar = Calendar::parse(V2).unwrap();
+        let object = calendar.as_value_mut().as_object_mut().unwrap();
+        object.insert(Key::Borrowed("@type"), Value::Str("Link".into()));
+        assert!(!calendar.is_type_checked());
+        assert!(calendar.validate().is_err());
+        assert!(calendar.into_icalendar().is_err());
+    }
+
+    /// An upgrade keeps the result of the check unless it moves a rule to
+    /// `recurrenceRule`, where its `@type` is checked.
+    #[test]
+    fn upgrade_makes_the_check_due_only_for_a_moved_rule() {
+        let mut plain = Calendar::parse(V1_PLAIN).unwrap();
+        plain.upgrade();
+        assert!(plain.is_type_checked());
+
+        let mut current = Calendar::parse(V2).unwrap();
+        current.upgrade();
+        assert!(current.is_type_checked());
+
+        let mut rule = Calendar::parse(V1_RULE).unwrap();
+        rule.upgrade();
+        assert!(!rule.is_type_checked());
+        assert!(rule.validate().is_ok());
+
+        // The 1.0 `recurrenceRules` is not a typed property, so the wrong
+        // `@type` of its rule is only an error once the rule has moved.
+        let bad_rule = Calendar::parse(V1_BAD_RULE).unwrap();
+        assert!(bad_rule.is_type_checked());
+        assert!(bad_rule.clone().into_icalendar().is_err());
+        let start = "2026-01-01T00:00:00Z".parse().unwrap();
+        let end = "2026-01-03T00:00:00Z".parse().unwrap();
+        let expand = bad_rule.expand_between(jiff::tz::TimeZone::UTC, start, end, 10);
+        assert_eq!(expand.errors.len(), 1);
     }
 }

@@ -4,64 +4,50 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
-use super::utils::{add_time_to_date, date_from_ordinal, pymod};
-use jiff::{ZonedDateTime, civil, tz::TimeZone};
+use super::utils::date_from_ordinal;
+use jiff::civil;
 
+/// Fills `pos_list` with the date-times BYSETPOS selects from the days and
+/// times of one period, in order and without duplicates.
 pub(crate) fn build_pos_list(
     by_set_pos: &[i32],
-    dayset: &[usize],
+    dayset: &[u16],
     timeset: &[civil::Time],
     year_ordinal: i64,
-    tz: &TimeZone,
-) -> Vec<ZonedDateTime> {
-    let mut pos_list = vec![];
-
-    if timeset.is_empty() {
-        return vec![];
+    pos_list: &mut Vec<civil::DateTime>,
+) {
+    pos_list.clear();
+    let Ok(timeset_len) = i32::try_from(timeset.len()) else {
+        return;
+    };
+    if timeset_len == 0 {
+        return;
     }
 
-    let timeset_len = (timeset.len()) as u32;
-    let timeset_len_float = f64::from(timeset_len);
-    let timeset_len_int = timeset_len as i32;
     for pos in by_set_pos {
         let pos = if *pos > 0 { pos - 1 } else { *pos };
-        let day_pos = (f64::from(pos) / timeset_len_float).floor() as isize;
-        let time_pos = (pymod(pos, timeset_len_int)) as usize;
+        let day_pos = pos.div_euclid(timeset_len) as isize;
+        let time_pos = pos.rem_euclid(timeset_len) as usize;
 
         let day_idx = if day_pos < 0 {
-            let dayset_len = dayset.len() as isize;
-            let index = dayset_len + day_pos;
-            match usize::try_from(index) {
+            match usize::try_from(dayset.len() as isize + day_pos) {
                 Ok(day_idx) => day_idx,
                 Err(_) => continue,
             }
         } else {
-            (day_pos) as usize
+            day_pos as usize
         };
-        let day = match dayset.get(day_idx) {
-            Some(day) => day,
-            None => continue,
-        };
-        let day = *day as i64;
-
-        // Get ordinal which is UTC
-        let Some(date) = date_from_ordinal(year_ordinal + day) else {
+        let (Some(day), Some(time)) = (dayset.get(day_idx), timeset.get(time_pos)) else {
             continue;
         };
-        // Create new Date + Time combination
-        // Use Time from `timeset`.
-        let time = timeset[time_pos];
-        let res = match add_time_to_date(tz, date, time) {
-            Some(date) => date,
-            None => continue,
+        let Some(date) = date_from_ordinal(year_ordinal + i64::from(*day)) else {
+            continue;
         };
-
-        if !pos_list.contains(&res) {
-            pos_list.push(res);
+        let date_time = date.to_datetime(*time);
+        if !pos_list.contains(&date_time) {
+            pos_list.push(date_time);
         }
     }
 
-    pos_list.sort();
-
-    pos_list
+    pos_list.sort_unstable();
 }

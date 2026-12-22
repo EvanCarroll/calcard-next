@@ -22,7 +22,7 @@ use calcard_next::{
         dates::{CalendarEvent, TimeOrDelta},
     },
 };
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 use calcard_next::{diagnostic::Diagnostic, jscalendar::JSCalendar, jscontact::JSContact};
 use std::{
     borrow::Cow,
@@ -54,90 +54,13 @@ fn fmt_delta(delta: &Delta) -> String {
     format!("{}s", delta.as_secs())
 }
 
-/// Re-serializes JSON with object keys sorted, since the library emits
-/// object members in hash-map iteration order.
-#[cfg(feature = "jmap")]
-fn canon_json(json: &str) -> String {
-    fn sort(value: serde_json::Value) -> serde_json::Value {
-        match value {
-            serde_json::Value::Object(map) => {
-                let mut entries = map
-                    .into_iter()
-                    .map(|(key, value)| (key, sort(value)))
-                    .collect::<Vec<_>>();
-                entries.sort_by(|a, b| a.0.cmp(&b.0));
-                serde_json::Value::Object(entries.into_iter().collect())
-            }
-            serde_json::Value::Array(values) => {
-                serde_json::Value::Array(values.into_iter().map(sort).collect())
-            }
-            value => value,
-        }
-    }
-    serde_json::to_string_pretty(&sort(serde_json::from_str(json).unwrap())).unwrap()
-}
-
-/// Canonicalizes iCalendar or vCard text: unfolds content lines and sorts
-/// the lines and sub-components of every component, since conversions from
-/// JSON emit properties in hash-map iteration order.
-fn canon_text(text: &str) -> String {
-    fn component<'x>(lines: &mut impl Iterator<Item = &'x str>, end: Option<&str>) -> Vec<String> {
-        let mut items = Vec::new();
-        while let Some(line) = lines.next() {
-            if Some(line) == end {
-                break;
-            } else if let Some(name) = line.strip_prefix("BEGIN:") {
-                let end = format!("END:{name}");
-                let mut children = component(lines, Some(&end));
-                children.insert(0, line.to_string());
-                children.push(end);
-                items.push(children.join("\n"));
-            } else {
-                items.push(canon_line(line));
-            }
-        }
-        if end.is_some() {
-            // Keep BEGIN/END delimiters outside of the sorted range.
-            items.sort();
-        }
-        items
-    }
-    let unfolded = text
-        .replace("\r\n", "\n")
+/// Unfolds the content lines of iCalendar or vCard text. Nothing is
+/// reordered: the goldens hold properties and parameters in the order the
+/// library writes them.
+fn unfold(text: &str) -> String {
+    text.replace("\r\n", "\n")
         .replace("\n ", "")
-        .replace("\n\t", "");
-    component(&mut unfolded.lines(), None).join("\n") + "\n"
-}
-
-/// Sorts the parameters of a content line (`NAME;B=2;A=1:value`).
-fn canon_line(line: &str) -> String {
-    let mut in_quotes = false;
-    let mut parts = Vec::new();
-    let mut start = 0;
-    for (pos, ch) in line.char_indices() {
-        match ch {
-            '"' => in_quotes = !in_quotes,
-            ';' | ':' if !in_quotes => {
-                parts.push(&line[start..pos]);
-                start = pos + 1;
-                if ch == ':' {
-                    let (name, params) = parts.split_first().unwrap();
-                    let mut params = params.to_vec();
-                    params.sort_unstable();
-                    let mut out = name.to_string();
-                    for param in params {
-                        out.push(';');
-                        out.push_str(param);
-                    }
-                    out.push(':');
-                    out.push_str(&line[start..]);
-                    return out;
-                }
-            }
-            _ => {}
-        }
-    }
-    line.to_string()
+        .replace("\n\t", "")
 }
 
 fn root() -> PathBuf {
@@ -228,33 +151,31 @@ fn render_events(out: &mut String, ical: &ICalendar, default_tz: Tz) {
     for error in &expand.errors {
         lines.push(format!("  error #{}: {}", error.comp_id, error.error));
     }
-    // Events from JSCalendar conversions come out in hash-map order.
-    lines.sort();
     for line in lines {
         writeln!(out, "{line}").unwrap();
     }
 }
 
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 fn render_ical_roundtrip(out: &mut String, name: &str, input: &str) {
     let ical = parse_ical(input);
     let jscal = ical.into_jscalendar::<String, String>().unwrap();
-    let json = canon_json(&jscal.to_string_pretty());
+    let json = jscal.to_string_pretty();
     let back = jscal
         .into_icalendar()
-        .map(|ical| canon_text(&ical.to_string()))
+        .map(|ical| unfold(&ical.to_string()))
         .unwrap_or_else(|error| format!("<error: {error}>"));
     writeln!(out, "== {name}\n{json}\n--\n{back}").unwrap();
 }
 
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 fn render_vcard_roundtrip(out: &mut String, name: &str, input: &str) {
     let Entry::VCard(vcard) = Parser::new(input).entry() else {
         panic!("expected vCard in {name}");
     };
     let jscontact = vcard.into_jscontact::<String, String>();
-    let json = canon_json(&jscontact.to_string_pretty());
-    let back = canon_text(&jscontact.into_vcard().unwrap().to_string());
+    let json = jscontact.to_string_pretty();
+    let back = unfold(&jscontact.into_vcard().to_string());
     writeln!(out, "== {name}\n{json}\n--\n{back}").unwrap();
 }
 
@@ -272,7 +193,7 @@ fn golden_expand() {
     check_golden("expand.txt", &out);
 }
 
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[test]
 fn golden_ical_jscalendar_roundtrip() {
     let mut out = String::new();
@@ -282,22 +203,20 @@ fn golden_ical_jscalendar_roundtrip() {
     check_golden("ical_jscalendar.txt", &out);
 }
 
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[test]
 fn golden_jscalendar_ical_roundtrip() {
     let mut out = String::new();
     for (name, input) in corpus("jscalendar") {
         let jscal = JSCalendar::<String, String>::parse(input.trim()).unwrap();
         let ical = jscal.into_icalendar().unwrap();
-        let ics = canon_text(&ical.to_string());
+        let ics = unfold(&ical.to_string());
         writeln!(out, "== {name}\n{ics}").unwrap();
         render_events(&mut out, &ical, Tz::Floating);
-        let back = canon_json(
-            &ical
-                .into_jscalendar::<String, String>()
-                .unwrap()
-                .to_string_pretty(),
-        );
+        let back = ical
+            .into_jscalendar::<String, String>()
+            .unwrap()
+            .to_string_pretty();
         writeln!(out, "--\n{back}").unwrap();
     }
     check_golden("jscalendar_ical.txt", &out);
@@ -306,7 +225,7 @@ fn golden_jscalendar_ical_roundtrip() {
 /// JSCalendar 1.0 input (the RFC 8984, Section 6 examples): the upgraded 2.0
 /// form, the iCalendar it converts to, its expansion and the JSCalendar that
 /// iCalendar converts back to.
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[test]
 fn golden_jscalendar_v1() {
     let mut out = String::new();
@@ -314,22 +233,20 @@ fn golden_jscalendar_v1() {
         let mut jscal = JSCalendar::<String, String>::parse(input.trim()).unwrap();
         let ical = jscal.clone().into_icalendar().unwrap();
         jscal.upgrade();
-        let upgraded = canon_json(&jscal.to_string_pretty());
-        let ics = canon_text(&ical.to_string());
+        let upgraded = jscal.to_string_pretty();
+        let ics = unfold(&ical.to_string());
         writeln!(out, "== {name}\n{upgraded}\n--\n{ics}").unwrap();
         render_events(&mut out, &ical, Tz::Floating);
-        let back = canon_json(
-            &ical
-                .into_jscalendar::<String, String>()
-                .unwrap()
-                .to_string_pretty(),
-        );
+        let back = ical
+            .into_jscalendar::<String, String>()
+            .unwrap()
+            .to_string_pretty();
         writeln!(out, "--\n{back}").unwrap();
     }
     check_golden("jscalendar_v1.txt", &out);
 }
 
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[test]
 fn golden_vcard_jscontact_roundtrip() {
     let mut out = String::new();
@@ -338,9 +255,9 @@ fn golden_vcard_jscontact_roundtrip() {
     }
     for (name, input) in corpus("jscontact") {
         let jscontact = JSContact::<String, String>::parse(input.trim()).unwrap();
-        let vcard = jscontact.into_vcard().unwrap();
-        let vcf = canon_text(&vcard.to_string());
-        let back = canon_json(&vcard.into_jscontact::<String, String>().to_string_pretty());
+        let vcard = jscontact.into_vcard();
+        let vcf = unfold(&vcard.to_string());
+        let back = vcard.into_jscontact::<String, String>().to_string_pretty();
         writeln!(out, "== {name}\n{vcf}\n--\n{back}").unwrap();
     }
     check_golden("vcard_jscontact.txt", &out);
@@ -348,7 +265,7 @@ fn golden_vcard_jscontact_roundtrip() {
 
 /// Text in legacy character sets decodes only with the `legacy-charsets`
 /// feature; without it, it must be kept as binary data, never garbled.
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[test]
 fn golden_charsets() {
     let mut out = String::new();
@@ -489,12 +406,9 @@ fn golden_tz_table() {
     check_golden("tz_table.txt", &out);
 }
 
-/// Writes diagnostics sorted, since converted JSON data has its object
-/// members in hash-map order.
-#[cfg(feature = "jmap")]
+/// Writes diagnostics in the order they are reported.
+#[cfg(feature = "js")]
 fn render_diagnostics(out: &mut String, label: &str, diagnostics: &[Diagnostic]) {
-    let mut diagnostics = diagnostics.iter().collect::<Vec<_>>();
-    diagnostics.sort();
     for diagnostic in diagnostics {
         writeln!(out, "{label}: {diagnostic}").unwrap();
     }
@@ -504,7 +418,7 @@ fn render_diagnostics(out: &mut String, label: &str, diagnostics: &[Diagnostic])
 /// carries without converting, and what the converted data keeps but does not
 /// interpret. The last is a check on the property tables: a conversion should
 /// produce only what they define.
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 #[test]
 fn golden_diagnostics() {
     let mut out = String::new();
@@ -557,7 +471,7 @@ fn golden_diagnostics() {
         writeln!(out, "== jscontact/{name}").unwrap();
         let jscontact = JSContact::<String, String>::parse(input.trim()).unwrap();
         render_diagnostics(&mut out, "parsed", &jscontact.diagnostics());
-        let (vcard, report) = jscontact.into_vcard_with_report().unwrap();
+        let (vcard, report) = jscontact.into_vcard_with_report();
         render_diagnostics(&mut out, "to vcard", &report);
         render_diagnostics(&mut out, "converted", &vcard.diagnostics());
     }

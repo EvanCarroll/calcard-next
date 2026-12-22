@@ -4,128 +4,41 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
-use crate::json::{JsonPointer, Key, Value};
-use crate::{
-    common::{CalendarScale, IanaType},
-    jscontact::{JSContactId, JSContactProperty, JSContactValue},
-    vcard::{
-        Jscomp, VCardEntry, VCardLevel, VCardParameterName, VCardPhonetic, VCardProperty, VCardType,
-    },
-};
-use ahash::AHashMap;
-use std::collections::HashMap;
+//! vCard to JSContact (RFC 9555, Section 2).
+//!
+//! `convert` drives the conversion: it walks the entries of the vCard and
+//! hands each to the function of its property, in the modules below it. They
+//! all work on the `state::State` of the conversion and on the entry being
+//! converted, an `entry::EntryState`.
 
-pub mod convert;
-pub mod entry;
-pub mod params;
-pub mod props;
+mod convert;
+mod entry;
+mod jcard;
+mod jsprop;
+mod localizations;
+mod params;
+mod prop_ids;
+mod state;
+
+/// A value of the Card being built.
+type JsValue<I, B> = super::JsValue<'static, I, B>;
+/// A key of the Card being built.
+type JsKey<I> = super::JsKey<'static, I>;
+/// A member of an object of the Card being built.
+type JsMember<I, B> = (JsKey<I>, JsValue<I, B>);
+/// An object of the Card being built.
+type JsMap<I, B> = super::JsMap<'static, I, B>;
 
 #[derive(Debug, Clone, Copy)]
-pub struct ConversionOptions {
+pub struct JSContactConversionOptions {
+    /// Whether the Card keeps what does not convert to JSContact: the
+    /// parameters and names of converted properties in
+    /// `vCard/convertedProperties`, and the unconverted properties in
+    /// `vCard/properties` (RFC 9555, Section 2.15).
     pub include_vcard_parameters: bool,
 }
 
-#[allow(clippy::type_complexity)]
-struct State<I, B>
-where
-    I: JSContactId,
-    B: JSContactId,
-{
-    /// The original index of each vCard entry, in the order they are
-    /// converted, when the conversion reports what it did not convert.
-    entry_order: Option<Vec<u32>>,
-    entries: AHashMap<
-        Key<'static, JSContactProperty<I>>,
-        Value<'static, JSContactProperty<I>, JSContactValue<I, B>>,
-    >,
-    vcard_converted_properties: AHashMap<String, VCardConvertedProperty<I, B>>,
-    vcard_properties: Vec<Value<'static, JSContactProperty<I>, JSContactValue<I, B>>>,
-    patch_objects: Vec<(
-        JsonPointer<JSContactProperty<I>>,
-        Value<'static, JSContactProperty<I>, JSContactValue<I, B>>,
-    )>,
-    localizations: HashMap<
-        String,
-        Vec<(
-            String,
-            Value<'static, JSContactProperty<I>, JSContactValue<I, B>>,
-        )>,
-    >,
-    default_language: Option<String>,
-    prop_ids: Vec<PropIdKey<I>>,
-    name_alt_id: Option<String>,
-    has_fn: bool,
-    has_fn_localization: bool,
-    has_n: bool,
-    has_n_localization: bool,
-    has_gram_gender: bool,
-    include_vcard_converted: bool,
-}
-
-#[derive(Debug, Clone)]
-struct EntryState {
-    entry: VCardEntry,
-    converted_to: Option<String>,
-    map_name: bool,
-}
-
-struct PropIdKey<I>
-where
-    I: JSContactId,
-{
-    prop: VCardProperty,
-    prop_js: JSContactProperty<I>,
-    group: Option<String>,
-    alt_id: Option<String>,
-    prop_id: String,
-}
-
-#[derive(Debug, Default)]
-struct VCardConvertedProperty<I, B>
-where
-    I: JSContactId,
-    B: JSContactId,
-{
-    name: Option<VCardProperty>,
-    params: VCardParams<I, B>,
-}
-
-#[derive(Debug, Default)]
-#[allow(clippy::type_complexity)]
-struct VCardParams<I, B>(
-    AHashMap<VCardParameterName, Vec<Value<'static, JSContactProperty<I>, JSContactValue<I, B>>>>,
-)
-where
-    I: JSContactId,
-    B: JSContactId;
-
-#[derive(Default)]
-struct ExtractedParams {
-    language: Option<String>,
-    pref: Option<u32>,
-    author: Option<String>,
-    author_name: Option<String>,
-    phonetic_system: Option<IanaType<VCardPhonetic, String>>,
-    phonetic_script: Option<String>,
-    media_type: Option<String>,
-    calscale: Option<IanaType<CalendarScale, String>>,
-    sort_as: Option<String>,
-    prop_id: Option<String>,
-    alt_id: Option<String>,
-    types: Vec<IanaType<VCardType, String>>,
-    geo: Option<String>,
-    tz: Option<String>,
-    index: Option<u32>,
-    level: Option<IanaType<VCardLevel, String>>,
-    country_code: Option<String>,
-    created: Option<i64>,
-    label: Option<String>,
-    service_type: Option<String>,
-    username: Option<String>,
-    jscomps: Vec<Jscomp>,
-}
-
-impl Default for ConversionOptions {
+impl Default for JSContactConversionOptions {
     fn default() -> Self {
         Self {
             include_vcard_parameters: true,
@@ -133,7 +46,7 @@ impl Default for ConversionOptions {
     }
 }
 
-impl ConversionOptions {
+impl JSContactConversionOptions {
     pub fn include_vcard_parameters(mut self, include: bool) -> Self {
         self.include_vcard_parameters = include;
         self

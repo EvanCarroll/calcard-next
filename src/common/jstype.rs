@@ -155,6 +155,14 @@ pub(crate) trait TypeSchema {
 pub(crate) type JsValue<'x, S> = Value<'x, <S as TypeSchema>::P, <S as TypeSchema>::E>;
 pub(crate) type JsMap<'x, S> = Map<'x, <S as TypeSchema>::P, <S as TypeSchema>::E>;
 
+/// One part of the position of a value: the key of a member, or the index of
+/// an array element. The walk keeps the position as borrowed parts, and its
+/// JSON pointer is only built for an error or a diagnostic.
+pub(crate) enum Step<'a, P: Property> {
+    Key(&'a Key<'a, P>),
+    Index(usize),
+}
+
 /// What a walk over typed objects reports to. The walk resolves the type of
 /// each object from its position and `@type`, descends into the properties
 /// [`TypeSchema::slot`] types and into PatchObjects, and stops at the first
@@ -163,7 +171,11 @@ pub(crate) trait Visitor<S: TypeSchema> {
     type Break;
 
     /// An object position holds a value that is not an object.
-    fn not_object(&mut self, typed: &Typed<S::Type>, path: &[String]) -> ControlFlow<Self::Break>;
+    fn not_object(
+        &mut self,
+        typed: &Typed<S::Type>,
+        path: &[Step<'_, S::P>],
+    ) -> ControlFlow<Self::Break>;
 
     /// The `@type` of an object is missing where it must be set, or names a
     /// type the position does not allow. The object is not looked into.
@@ -171,17 +183,17 @@ pub(crate) trait Visitor<S: TypeSchema> {
         &mut self,
         typed: &Typed<S::Type>,
         tag: Tag<'_, S::Type>,
-        path: &[String],
+        path: &[Step<'_, S::P>],
     ) -> ControlFlow<Self::Break>;
 
     /// A property of an object of type `typ`, before the walk descends into
     /// its value. `path` ends with `key`, and must be left as it was.
-    fn property(
+    fn property<'a>(
         &mut self,
         _typ: S::Type,
-        _key: &Key<'_, S::P>,
-        _value: &JsValue<'_, S>,
-        _path: &mut Vec<String>,
+        _key: &'a Key<'a, S::P>,
+        _value: &'a JsValue<'a, S>,
+        _path: &mut Vec<Step<'a, S::P>>,
     ) -> ControlFlow<Self::Break> {
         ControlFlow::Continue(())
     }
@@ -189,20 +201,20 @@ pub(crate) trait Visitor<S: TypeSchema> {
     /// A property of a PatchObject whose pointers start at an object of type
     /// `root`, before the walk descends into its value. `path` ends with
     /// `key`, and must be left as it was.
-    fn patch_property(
+    fn patch_property<'a>(
         &mut self,
         _root: S::Type,
-        _key: &Key<'_, S::P>,
-        _value: &JsValue<'_, S>,
-        _path: &mut Vec<String>,
+        _key: &'a Key<'a, S::P>,
+        _value: &'a JsValue<'a, S>,
+        _path: &mut Vec<Step<'a, S::P>>,
     ) -> ControlFlow<Self::Break> {
         ControlFlow::Continue(())
     }
 }
 
 /// Walks the typed objects of `root`, starting at the topmost one.
-pub(crate) fn walk<S: TypeSchema, V: Visitor<S>>(
-    root: &JsValue<'_, S>,
+pub(crate) fn walk<'a, S: TypeSchema, V: Visitor<S>>(
+    root: &'a JsValue<'a, S>,
     visitor: &mut V,
 ) -> ControlFlow<V::Break> {
     let mut path = Vec::new();
@@ -217,13 +229,51 @@ pub(crate) fn validate<S: TypeSchema>(root: &JsValue<'_, S>) -> Result<(), TypeE
     }
 }
 
+/// Checks the `@type` of every object in `root`, as [`validate`] does,
+/// where `root` is an object of the type `typ`: it need not say so, but it
+/// says nothing else.
+pub(crate) fn validate_as<S: TypeSchema>(
+    typ: S::Type,
+    root: &JsValue<'_, S>,
+) -> Result<(), TypeError> {
+    let Value::Object(map) = root else {
+        return Err(not_an_object::<S>());
+    };
+    match tag::<S>(map) {
+        Tag::Absent => {}
+        Tag::Known(found) if found == typ => {}
+        Tag::Known(found) => {
+            return Err(TypeError::Mismatch {
+                pointer: String::new(),
+                expected: S::name(typ).to_string(),
+                found: format!("{:?}", S::name(found)),
+            });
+        }
+        Tag::Unknown(found) => {
+            return Err(TypeError::Mismatch {
+                pointer: String::new(),
+                expected: S::name(typ).to_string(),
+                found: found.into_owned(),
+            });
+        }
+    }
+    match walk_object::<S, _>(typ, map, &mut Vec::new(), &mut Validate) {
+        ControlFlow::Continue(()) => Ok(()),
+        ControlFlow::Break(error) => Err(error),
+    }
+}
+
 /// The [`Visitor`] of [`validate`].
 struct Validate;
 
 impl<S: TypeSchema> Visitor<S> for Validate {
     type Break = TypeError;
 
-    fn not_object(&mut self, typed: &Typed<S::Type>, path: &[String]) -> ControlFlow<TypeError> {
+    fn not_object(
+        &mut self,
+        typed: &Typed<S::Type>,
+        path: &[Step<'_, S::P>],
+    ) -> ControlFlow<TypeError> {
         ControlFlow::Break(TypeError::NotAnObject {
             pointer: pointer::<S>(path),
             expected: expected::<S>(typed),
@@ -234,7 +284,7 @@ impl<S: TypeSchema> Visitor<S> for Validate {
         &mut self,
         typed: &Typed<S::Type>,
         tag: Tag<'_, S::Type>,
-        path: &[String],
+        path: &[Step<'_, S::P>],
     ) -> ControlFlow<TypeError> {
         ControlFlow::Break(match tag {
             Tag::Absent => TypeError::Missing {
@@ -264,10 +314,10 @@ pub(crate) fn strip_implied<S: TypeSchema>(root: &mut JsValue<'_, S>) {
     }
 }
 
-fn walk_element<S: TypeSchema, V: Visitor<S>>(
+fn walk_element<'a, S: TypeSchema, V: Visitor<S>>(
     typed: &Typed<S::Type>,
-    value: &JsValue<'_, S>,
-    path: &mut Vec<String>,
+    value: &'a JsValue<'a, S>,
+    path: &mut Vec<Step<'a, S::P>>,
     visitor: &mut V,
 ) -> ControlFlow<V::Break> {
     let Value::Object(map) = value else {
@@ -284,14 +334,14 @@ fn walk_element<S: TypeSchema, V: Visitor<S>>(
     }
 }
 
-fn walk_object<S: TypeSchema, V: Visitor<S>>(
+fn walk_object<'a, S: TypeSchema, V: Visitor<S>>(
     typ: S::Type,
-    map: &JsMap<'_, S>,
-    path: &mut Vec<String>,
+    map: &'a JsMap<'a, S>,
+    path: &mut Vec<Step<'a, S::P>>,
     visitor: &mut V,
 ) -> ControlFlow<V::Break> {
     for (key, value) in map.iter() {
-        path.push(key.to_string().into_owned());
+        path.push(Step::Key(key));
         visitor.property(typ, key, value, path)?;
         if let Key::Property(property) = key {
             match S::slot(typ, property) {
@@ -307,10 +357,10 @@ fn walk_object<S: TypeSchema, V: Visitor<S>>(
 
 /// Walks the objects a property holds. A value of another JSON type than the
 /// property's is not a type error and is left to the conversion.
-fn walk_slot<S: TypeSchema, V: Visitor<S>>(
+fn walk_slot<'a, S: TypeSchema, V: Visitor<S>>(
     typed: &Typed<S::Type>,
-    value: &JsValue<'_, S>,
-    path: &mut Vec<String>,
+    value: &'a JsValue<'a, S>,
+    path: &mut Vec<Step<'a, S::P>>,
     visitor: &mut V,
 ) -> ControlFlow<V::Break> {
     match (typed.container, value) {
@@ -320,7 +370,7 @@ fn walk_slot<S: TypeSchema, V: Visitor<S>>(
                 if matches!(value, Value::Null) {
                     continue;
                 }
-                path.push(id.to_string().into_owned());
+                path.push(Step::Key(id));
                 walk_element::<S, V>(typed, value, path, visitor)?;
                 path.pop();
             }
@@ -328,7 +378,7 @@ fn walk_slot<S: TypeSchema, V: Visitor<S>>(
         }
         (Container::Array, Value::Array(values)) => {
             for (index, value) in values.iter().enumerate() {
-                path.push(index.to_string());
+                path.push(Step::Index(index));
                 walk_element::<S, V>(typed, value, path, visitor)?;
                 path.pop();
             }
@@ -340,10 +390,10 @@ fn walk_slot<S: TypeSchema, V: Visitor<S>>(
 
 /// Walks the values of a map of PatchObjects, each at the position its
 /// pointer resolves to from an object of type `root`.
-fn walk_patch<S: TypeSchema, V: Visitor<S>>(
+fn walk_patch<'a, S: TypeSchema, V: Visitor<S>>(
     root: S::Type,
-    value: &JsValue<'_, S>,
-    path: &mut Vec<String>,
+    value: &'a JsValue<'a, S>,
+    path: &mut Vec<Step<'a, S::P>>,
     visitor: &mut V,
 ) -> ControlFlow<V::Break> {
     let Value::Object(patches) = value else {
@@ -353,9 +403,9 @@ fn walk_patch<S: TypeSchema, V: Visitor<S>>(
         let Value::Object(patch) = patch else {
             continue;
         };
-        path.push(id.to_string().into_owned());
+        path.push(Step::Key(id));
         for (key, value) in patch.iter() {
-            path.push(key.to_string().into_owned());
+            path.push(Step::Key(key));
             visitor.patch_property(root, key, value, path)?;
             if !matches!(value, Value::Null) {
                 match target::<S>(root, key) {
@@ -407,7 +457,7 @@ fn with_segments<S: TypeSchema, R>(
     let pointer = match key {
         Key::Property(property) => S::pointer(property),
         Key::Borrowed(_) | Key::Owned(_) => {
-            parsed = JsonPointer::<S::P>::parse(&key.to_string());
+            parsed = JsonPointer::<S::P>::parse(&key.to_cow());
             Some(&parsed)
         }
     };
@@ -526,15 +576,18 @@ pub(crate) fn property_name<S: TypeSchema>(root: S::Type, pointer: &str) -> Stri
             None => false,
         };
         if resolved {
-            return last.to_string().into_owned();
+            return last.to_cow().into_owned();
         }
     }
     pointer.split('/').next().unwrap_or(pointer).to_string()
 }
 
 /// The JSON pointer of a path, without a leading `/`.
-pub(crate) fn pointer<S: TypeSchema>(path: &[String]) -> String {
-    JsonPointer::<S::P>::encode(path)
+pub(crate) fn pointer<S: TypeSchema>(path: &[Step<'_, S::P>]) -> String {
+    JsonPointer::<S::P>::encode(path.iter().map(|step| match step {
+        Step::Key(key) => key.to_cow(),
+        Step::Index(index) => index.to_string().into(),
+    }))
 }
 
 fn strip_object<S: TypeSchema>(typ: S::Type, map: &mut JsMap<'_, S>) {
@@ -618,7 +671,11 @@ fn tag<'a, S: TypeSchema>(map: &'a JsMap<'_, S>) -> Tag<'a, S::Type> {
     }
 }
 
-fn mismatch<S: TypeSchema>(typed: &Typed<S::Type>, path: &[String], found: String) -> TypeError {
+fn mismatch<S: TypeSchema>(
+    typed: &Typed<S::Type>,
+    path: &[Step<'_, S::P>],
+    found: String,
+) -> TypeError {
     TypeError::Mismatch {
         pointer: pointer::<S>(path),
         expected: expected::<S>(typed),

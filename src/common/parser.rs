@@ -4,13 +4,58 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
-use super::{Data, PartialDateTime, tokenizer::Token, unchecked_timestamp};
+use super::{
+    Data, Encoding, PartialDateTime,
+    tokenizer::{StopChar, Token, TokenMode},
+    unchecked_timestamp,
+};
 use crate::{
-    Parser,
+    Entry, Parser,
     common::{IanaParse, IanaString, IanaType},
+    diagnostic::DiagnosticKind,
     icalendar::Uri,
 };
 use std::{borrow::Cow, iter::Peekable, slice::Iter, str::FromStr};
+
+/// The `CHARSET` and `ENCODING` parameters of vCard 2.1 and vCalendar 1.0,
+/// which say how to decode a value rather than describe it.
+#[derive(Default)]
+pub(crate) struct LegacyEncoding {
+    pub(crate) charset: Option<String>,
+    pub(crate) encoding: Option<Encoding>,
+}
+
+impl LegacyEncoding {
+    /// Decodes the text of `token` in place. Returns the decoded bytes
+    /// instead when they are not text: the value is binary.
+    pub(crate) fn decode(&self, token: &mut Token<'_>) -> Option<Vec<u8>> {
+        let (bytes, default_charset) = match self.encoding? {
+            Encoding::Base64 => (encodify::base64::LENIENT.decode(&token.text).ok(), None),
+            Encoding::QuotedPrintable => (
+                encodify::qp::BODY
+                    .decode(&token.text)
+                    .ok()
+                    .map(Cow::into_owned),
+                Some("iso-8859-1"),
+            ),
+        };
+        let bytes = bytes?;
+        if let Some(decoded) = self
+            .charset
+            .as_deref()
+            .or(default_charset)
+            .and_then(|charset| super::charset::decode(charset.as_bytes(), &bytes))
+        {
+            token.text = Cow::Owned(decoded.into_bytes());
+            None
+        } else if std::str::from_utf8(&bytes).is_ok() {
+            token.text = Cow::Owned(bytes);
+            None
+        } else {
+            Some(bytes)
+        }
+    }
+}
 
 impl<'x> Parser<'x> {
     pub(crate) fn raw_token(&mut self) -> Option<Cow<'x, str>> {
@@ -30,6 +75,100 @@ impl<'x> Parser<'x> {
         let result = self.token_buf.pop().map(T::from);
         self.token_buf.clear();
         result
+    }
+
+    /// Handles a line that ends after its name, without a value: skipped
+    /// with a diagnostic, or the entry a strict parser returns for it.
+    pub(crate) fn line_without_value(
+        &mut self,
+        line_start: usize,
+        name: Cow<'x, [u8]>,
+    ) -> Option<Entry> {
+        if name.is_empty() {
+            None
+        } else {
+            let name = Token::new(name).into_string();
+            if self.strict {
+                Some(Entry::InvalidLine(name))
+            } else {
+                self.note(line_start, &name, DiagnosticKind::Skipped);
+                None
+            }
+        }
+    }
+
+    /// Reads the next parameter of a line: returns its name, and leaves its
+    /// values in `token_buf`. `stop_char` is the character the previous
+    /// token stopped at, and is set to the one the parameter stops at.
+    /// Returns `None` at the end of the input.
+    pub(crate) fn parameter(&mut self, stop_char: &mut StopChar) -> Option<Cow<'x, [u8]>> {
+        self.mode = TokenMode::IANA_TOKEN;
+        let Some(token) = self.token() else {
+            *stop_char = StopChar::Lf;
+            return None;
+        };
+
+        *stop_char = token.stop_char;
+        if !matches!(
+            stop_char,
+            StopChar::Lf | StopChar::Colon | StopChar::Semicolon
+        ) {
+            if *stop_char != StopChar::Equal {
+                *stop_char = self.seek_param_value_or_eol();
+            }
+            if *stop_char == StopChar::Equal {
+                self.mode = TokenMode::PARAM_VALUE;
+                while !matches!(
+                    stop_char,
+                    StopChar::Lf | StopChar::Colon | StopChar::Semicolon
+                ) {
+                    match self.token() {
+                        Some(token) => {
+                            *stop_char = token.stop_char;
+                            self.token_buf.push(token);
+                        }
+                        None => {
+                            *stop_char = StopChar::Lf;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        Some(token.text)
+    }
+
+    /// Takes the parameter `name`, whose values are in `token_buf`, if it is
+    /// `CHARSET`, `ENCODING` or a bare `BASE64`. Returns whether it was.
+    pub(crate) fn legacy_parameter(&mut self, name: &[u8], legacy: &mut LegacyEncoding) -> bool {
+        if name.eq_ignore_ascii_case(b"charset") {
+            for token in self.token_buf.drain(..) {
+                legacy.charset = Some(token.into_string());
+            }
+            true
+        } else if name.eq_ignore_ascii_case(b"encoding") {
+            for token in self.token_buf.drain(..) {
+                legacy.encoding = Encoding::parse(token.text.as_ref());
+            }
+            true
+        } else if legacy.encoding.is_none() && name.eq_ignore_ascii_case(b"base64") {
+            legacy.encoding = Some(Encoding::Base64);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Parses `token` as `T`, or returns its text.
+fn parse_token<T: FromStr>(token: Token<'_>) -> std::result::Result<T, String> {
+    match std::str::from_utf8(token.text.as_ref())
+        .ok()
+        .and_then(|text| text.parse::<T>().ok())
+    {
+        Some(value) => Ok(value),
+        None => Err(token.into_string()),
     }
 }
 
@@ -64,23 +203,11 @@ impl Token<'_> {
     }
 
     pub(crate) fn into_float(self) -> std::result::Result<f64, String> {
-        if let Ok(text) = std::str::from_utf8(self.text.as_ref())
-            && let Ok(float) = text.parse::<f64>()
-        {
-            return Ok(float);
-        }
-
-        Err(self.into_string())
+        parse_token(self)
     }
 
     pub(crate) fn into_integer(self) -> std::result::Result<i64, String> {
-        if let Ok(text) = std::str::from_utf8(self.text.as_ref())
-            && let Ok(float) = text.parse::<i64>()
-        {
-            return Ok(float);
-        }
-
-        Err(self.into_string())
+        parse_token(self)
     }
 
     pub(crate) fn into_boolean(self) -> bool {
@@ -115,7 +242,7 @@ impl Data {
                     }
                     b',' => {
                         if idx != offset_start {
-                            static B64_LEN: usize = "base64".len();
+                            const B64_LEN: usize = "base64".len();
 
                             let text = text.get(offset_start..idx).unwrap_or_default();
                             if text.len() == B64_LEN && text.eq_ignore_ascii_case(b"base64")
@@ -344,28 +471,34 @@ impl PartialDateTime {
     }
 }
 
-pub(crate) fn parse_digits(
+/// Reads up to `num` digits into `target`, skipping whitespace. With
+/// `nullable`, `-` stands for an absent digit pair (a truncated vCard date).
+/// Returns whether all `num` digits, or their placeholder, were read.
+pub(crate) fn parse_digits<T>(
     iter: &mut Peekable<Iter<'_, u8>>,
-    target: &mut Option<u16>,
+    target: &mut Option<T>,
     num: usize,
     nullable: bool,
-) -> bool {
+) -> bool
+where
+    T: Copy + From<u8> + SaturatingDigits,
+{
     let mut idx = 0;
     while let Some(ch) = iter.peek() {
         match ch {
             b'0'..=b'9' => {
-                let ch = (*ch - b'0') as u16;
+                let digit = *ch - b'0';
                 idx += 1;
                 iter.next();
 
                 if let Some(target) = target {
-                    *target = target.saturating_mul(10).saturating_add(ch);
+                    *target = target.push_digit(digit);
 
                     if idx == num {
                         return true;
                     }
                 } else {
-                    *target = Some(ch);
+                    *target = Some(T::from(digit));
                 }
             }
             b'-' if nullable => {
@@ -388,48 +521,21 @@ pub(crate) fn parse_digits(
     false
 }
 
-pub(crate) fn parse_small_digits(
-    iter: &mut Peekable<Iter<'_, u8>>,
-    target: &mut Option<u8>,
-    num: usize,
-    nullable: bool,
-) -> bool {
-    let mut idx = 0;
-    while let Some(ch) = iter.peek() {
-        match ch {
-            b'0'..=b'9' => {
-                let ch = *ch - b'0';
-                idx += 1;
-                iter.next();
+/// An unsigned integer that decimal digits are appended to, saturating.
+pub(crate) trait SaturatingDigits {
+    fn push_digit(self, digit: u8) -> Self;
+}
 
-                if let Some(target) = target {
-                    *target = target.saturating_mul(10).saturating_add(ch);
-
-                    if idx == num {
-                        return true;
-                    }
-                } else {
-                    *target = Some(ch);
-                }
-            }
-            b'-' if nullable => {
-                idx += 1;
-                iter.next();
-                if idx == num / 2 {
-                    return true;
-                }
-            }
-            _ => {
-                if !ch.is_ascii_whitespace() {
-                    return false;
-                } else {
-                    iter.next();
-                }
-            }
-        };
+impl SaturatingDigits for u8 {
+    fn push_digit(self, digit: u8) -> Self {
+        self.saturating_mul(10).saturating_add(digit)
     }
+}
 
-    false
+impl SaturatingDigits for u16 {
+    fn push_digit(self, digit: u8) -> Self {
+        self.saturating_mul(10).saturating_add(u16::from(digit))
+    }
 }
 
 pub(crate) fn unfold(text: &str) -> Cow<'_, str> {
@@ -458,9 +564,7 @@ impl FromStr for Timestamp {
     type Err = ();
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        let mut dt = PartialDateTime::default();
-        dt.parse_timestamp(&mut s.as_bytes().iter().peekable(), true);
-        dt.to_timestamp().map(Timestamp).ok_or(())
+        Self::parse(s.as_bytes()).ok_or(())
     }
 }
 

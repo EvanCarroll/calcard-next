@@ -1,41 +1,43 @@
 == date_basic.json
 BEGIN:VCALENDAR
+UID:g-basic
+LAST-MODIFIED:20200115T130000Z
+VERSION:2.0
 BEGIN:VEVENT
-CREATED:20200115T130000Z
-DTSTAMP:20200115T130000Z
 DTSTART;TZID=America/New_York:20200115T130000
+UID:e-basic
+DTSTAMP:20200115T130000Z
+CREATED:20200115T130000Z
+SUMMARY:date basic
 DURATION:PT1H
 RRULE:FREQ=DAILY;UNTIL=20200115T180000Z
-SUMMARY:date basic
-UID:e-basic
 END:VEVENT
-LAST-MODIFIED:20200115T130000Z
-UID:g-basic
-VERSION:2.0
 END:VCALENDAR
 
   #1 1579111200 -18000 2020-01-15T13:00:00 [America/New_York] | end 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | ts 1579111200..1579114800 | resolved 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | series #1 rid 1579111200 -18000 2020-01-15T13:00:00 [America/New_York]
 --
 {
   "@type": "Group",
+  "uid": "g-basic",
+  "version": "2.0",
+  "updated": "2020-01-15T13:00:00Z",
   "entries": [
     {
       "@type": "Event",
+      "uid": "e-basic",
+      "start": "2020-01-15T13:00:00",
+      "updated": "2020-01-15T13:00:00Z",
       "created": "2020-01-15T13:00:00Z",
+      "title": "date basic",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15T13:00:00"
       },
-      "start": "2020-01-15T13:00:00",
-      "timeZone": "America/New_York",
-      "title": "date basic",
-      "uid": "e-basic",
-      "updated": "2020-01-15T13:00:00Z"
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -43,50 +45,50 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "uid": "g-basic",
-  "updated": "2020-01-15T13:00:00Z",
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == date_basic_fmt.json
 BEGIN:VCALENDAR
+UID:g-basic_fmt
+LAST-MODIFIED:20200115T130000Z
+VERSION:2.0
 BEGIN:VEVENT
-CREATED:20200115T130000Z
-DTSTAMP:20200115T130000Z
 DTSTART;TZID=America/New_York:20200115T130000
+UID:e-basic_fmt
+DTSTAMP:20200115T130000Z
+CREATED:20200115T130000Z
+SUMMARY:date basic_fmt
 DURATION:PT1H
 RRULE:FREQ=DAILY;UNTIL=20200115T180000Z
-SUMMARY:date basic_fmt
-UID:e-basic_fmt
 END:VEVENT
-LAST-MODIFIED:20200115T130000Z
-UID:g-basic_fmt
-VERSION:2.0
 END:VCALENDAR
 
   #1 1579111200 -18000 2020-01-15T13:00:00 [America/New_York] | end 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | ts 1579111200..1579114800 | resolved 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | series #1 rid 1579111200 -18000 2020-01-15T13:00:00 [America/New_York]
 --
 {
   "@type": "Group",
+  "uid": "g-basic_fmt",
+  "version": "2.0",
+  "updated": "2020-01-15T13:00:00Z",
   "entries": [
     {
       "@type": "Event",
+      "uid": "e-basic_fmt",
+      "start": "2020-01-15T13:00:00",
+      "updated": "2020-01-15T13:00:00Z",
       "created": "2020-01-15T13:00:00Z",
+      "title": "date basic_fmt",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15T13:00:00"
       },
-      "start": "2020-01-15T13:00:00",
-      "timeZone": "America/New_York",
-      "title": "date basic_fmt",
-      "uid": "e-basic_fmt",
-      "updated": "2020-01-15T13:00:00Z"
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -94,48 +96,47 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "uid": "g-basic_fmt",
-  "updated": "2020-01-15T13:00:00Z",
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == date_date_only.json
 BEGIN:VCALENDAR
-BEGIN:VEVENT
-DURATION:PT1H
-JSPROP;JSPTR=created:"2020-01-15"
-JSPROP;JSPTR=recurrenceRule/until:"2020-01-15"
-JSPROP;JSPTR=updated:"2020-01-15"
-RRULE:FREQ=DAILY
-SUMMARY:date date_only
-UID:e-date_only
-END:VEVENT
-JSPROP;JSPTR=updated:"2020-01-15"
 UID:g-date_only
+JSPROP;JSPTR=updated:"2020-01-15"
 VERSION:2.0
+BEGIN:VEVENT
+UID:e-date_only
+JSPROP;JSPTR=updated:"2020-01-15"
+JSPROP;JSPTR=created:"2020-01-15"
+SUMMARY:date date_only
+DURATION:PT1H
+JSPROP;JSPTR=recurrenceRule/until:"2020-01-15"
+RRULE:FREQ=DAILY
+END:VEVENT
 END:VCALENDAR
 
   error #1: Missing DTSTART property
 --
 {
   "@type": "Group",
+  "uid": "g-date_only",
+  "version": "2.0",
   "entries": [
     {
       "@type": "Event",
-      "created": "2020-01-15",
+      "uid": "e-date_only",
+      "title": "date date_only",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15"
       },
-      "title": "date date_only",
-      "uid": "e-date_only",
-      "updated": "2020-01-15"
+      "updated": "2020-01-15",
+      "created": "2020-01-15"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -143,48 +144,48 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
+    ],
+    "name": "vcalendar"
   },
-  "uid": "g-date_only",
-  "updated": "2020-01-15",
-  "version": "2.0"
+  "updated": "2020-01-15"
 }
 == date_feb30.json
 BEGIN:VCALENDAR
-BEGIN:VEVENT
-DURATION:PT1H
-JSPROP;JSPTR=created:"2020-02-30T00:00:00"
-JSPROP;JSPTR=recurrenceRule/until:"2020-02-30T00:00:00"
-JSPROP;JSPTR=updated:"2020-02-30T00:00:00"
-RRULE:FREQ=DAILY
-SUMMARY:date feb30
-UID:e-feb30
-END:VEVENT
-JSPROP;JSPTR=updated:"2020-02-30T00:00:00"
 UID:g-feb30
+JSPROP;JSPTR=updated:"2020-02-30T00:00:00"
 VERSION:2.0
+BEGIN:VEVENT
+UID:e-feb30
+JSPROP;JSPTR=updated:"2020-02-30T00:00:00"
+JSPROP;JSPTR=created:"2020-02-30T00:00:00"
+SUMMARY:date feb30
+DURATION:PT1H
+JSPROP;JSPTR=recurrenceRule/until:"2020-02-30T00:00:00"
+RRULE:FREQ=DAILY
+END:VEVENT
 END:VCALENDAR
 
   error #1: Missing DTSTART property
 --
 {
   "@type": "Group",
+  "uid": "g-feb30",
+  "version": "2.0",
   "entries": [
     {
       "@type": "Event",
-      "created": "2020-02-30T00:00:00",
+      "uid": "e-feb30",
+      "title": "date feb30",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-02-30T00:00:00"
       },
-      "title": "date feb30",
-      "uid": "e-feb30",
-      "updated": "2020-02-30T00:00:00"
+      "updated": "2020-02-30T00:00:00",
+      "created": "2020-02-30T00:00:00"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -192,50 +193,51 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
+    ],
+    "name": "vcalendar"
   },
-  "uid": "g-feb30",
-  "updated": "2020-02-30T00:00:00",
-  "version": "2.0"
+  "updated": "2020-02-30T00:00:00"
 }
 == date_fraction.json
 BEGIN:VCALENDAR
+UID:g-fraction
+LAST-MODIFIED:20200115T130000Z
+VERSION:2.0
 BEGIN:VEVENT
-CREATED:20200115T130000Z
-DTSTAMP:20200115T130000Z
 DTSTART;TZID=America/New_York:20200115T130000
+UID:e-fraction
+DTSTAMP:20200115T130000Z
+CREATED:20200115T130000Z
+SUMMARY:date fraction
 DURATION:PT1H
 RRULE:FREQ=DAILY;UNTIL=20200115T180000Z
-SUMMARY:date fraction
-UID:e-fraction
 END:VEVENT
-LAST-MODIFIED:20200115T130000Z
-UID:g-fraction
-VERSION:2.0
 END:VCALENDAR
 
   #1 1579111200 -18000 2020-01-15T13:00:00 [America/New_York] | end 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | ts 1579111200..1579114800 | resolved 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | series #1 rid 1579111200 -18000 2020-01-15T13:00:00 [America/New_York]
 --
 {
   "@type": "Group",
+  "uid": "g-fraction",
+  "version": "2.0",
+  "updated": "2020-01-15T13:00:00Z",
   "entries": [
     {
       "@type": "Event",
+      "uid": "e-fraction",
+      "start": "2020-01-15T13:00:00",
+      "updated": "2020-01-15T13:00:00Z",
       "created": "2020-01-15T13:00:00Z",
+      "title": "date fraction",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15T13:00:00"
       },
-      "start": "2020-01-15T13:00:00",
-      "timeZone": "America/New_York",
-      "title": "date fraction",
-      "uid": "e-fraction",
-      "updated": "2020-01-15T13:00:00Z"
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -243,48 +245,47 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "uid": "g-fraction",
-  "updated": "2020-01-15T13:00:00Z",
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == date_hour25.json
 BEGIN:VCALENDAR
-BEGIN:VEVENT
-DURATION:PT1H
-JSPROP;JSPTR=created:"2020-01-15T25:00:00"
-JSPROP;JSPTR=recurrenceRule/until:"2020-01-15T25:00:00"
-JSPROP;JSPTR=updated:"2020-01-15T25:00:00"
-RRULE:FREQ=DAILY
-SUMMARY:date hour25
-UID:e-hour25
-END:VEVENT
-JSPROP;JSPTR=updated:"2020-01-15T25:00:00"
 UID:g-hour25
+JSPROP;JSPTR=updated:"2020-01-15T25:00:00"
 VERSION:2.0
+BEGIN:VEVENT
+UID:e-hour25
+JSPROP;JSPTR=updated:"2020-01-15T25:00:00"
+JSPROP;JSPTR=created:"2020-01-15T25:00:00"
+SUMMARY:date hour25
+DURATION:PT1H
+JSPROP;JSPTR=recurrenceRule/until:"2020-01-15T25:00:00"
+RRULE:FREQ=DAILY
+END:VEVENT
 END:VCALENDAR
 
   error #1: Missing DTSTART property
 --
 {
   "@type": "Group",
+  "uid": "g-hour25",
+  "version": "2.0",
   "entries": [
     {
       "@type": "Event",
-      "created": "2020-01-15T25:00:00",
+      "uid": "e-hour25",
+      "title": "date hour25",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15T25:00:00"
       },
-      "title": "date hour25",
-      "uid": "e-hour25",
-      "updated": "2020-01-15T25:00:00"
+      "updated": "2020-01-15T25:00:00",
+      "created": "2020-01-15T25:00:00"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -292,50 +293,51 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
+    ],
+    "name": "vcalendar"
   },
-  "uid": "g-hour25",
-  "updated": "2020-01-15T25:00:00",
-  "version": "2.0"
+  "updated": "2020-01-15T25:00:00"
 }
 == date_leap.json
 BEGIN:VCALENDAR
+UID:g-leap
+LAST-MODIFIED:20240229T235959Z
+VERSION:2.0
 BEGIN:VEVENT
-CREATED:20240229T235959Z
-DTSTAMP:20240229T235959Z
 DTSTART;TZID=America/New_York:20240229T235959
+UID:e-leap
+DTSTAMP:20240229T235959Z
+CREATED:20240229T235959Z
+SUMMARY:date leap
 DURATION:PT1H
 RRULE:FREQ=DAILY;UNTIL=20240301T045959Z
-SUMMARY:date leap
-UID:e-leap
 END:VEVENT
-LAST-MODIFIED:20240229T235959Z
-UID:g-leap
-VERSION:2.0
 END:VCALENDAR
 
   #1 1709269199 -18000 2024-02-29T23:59:59 [America/New_York] | end 1709272799 -18000 2024-03-01T00:59:59 [America/New_York] | ts 1709269199..1709272799 | resolved 1709272799 -18000 2024-03-01T00:59:59 [America/New_York] | series #1 rid 1709269199 -18000 2024-02-29T23:59:59 [America/New_York]
 --
 {
   "@type": "Group",
+  "uid": "g-leap",
+  "version": "2.0",
+  "updated": "2024-02-29T23:59:59Z",
   "entries": [
     {
       "@type": "Event",
+      "uid": "e-leap",
+      "start": "2024-02-29T23:59:59",
+      "updated": "2024-02-29T23:59:59Z",
       "created": "2024-02-29T23:59:59Z",
+      "title": "date leap",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2024-02-29T23:59:59"
       },
-      "start": "2024-02-29T23:59:59",
-      "timeZone": "America/New_York",
-      "title": "date leap",
-      "uid": "e-leap",
-      "updated": "2024-02-29T23:59:59Z"
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -343,50 +345,50 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "uid": "g-leap",
-  "updated": "2024-02-29T23:59:59Z",
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == date_lower_t.json
 BEGIN:VCALENDAR
+UID:g-lower_t
+LAST-MODIFIED:20200115T130000Z
+VERSION:2.0
 BEGIN:VEVENT
-CREATED:20200115T130000Z
-DTSTAMP:20200115T130000Z
 DTSTART;TZID=America/New_York:20200115T130000
+UID:e-lower_t
+DTSTAMP:20200115T130000Z
+CREATED:20200115T130000Z
+SUMMARY:date lower_t
 DURATION:PT1H
 RRULE:FREQ=DAILY;UNTIL=20200115T180000Z
-SUMMARY:date lower_t
-UID:e-lower_t
 END:VEVENT
-LAST-MODIFIED:20200115T130000Z
-UID:g-lower_t
-VERSION:2.0
 END:VCALENDAR
 
   #1 1579111200 -18000 2020-01-15T13:00:00 [America/New_York] | end 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | ts 1579111200..1579114800 | resolved 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | series #1 rid 1579111200 -18000 2020-01-15T13:00:00 [America/New_York]
 --
 {
   "@type": "Group",
+  "uid": "g-lower_t",
+  "version": "2.0",
+  "updated": "2020-01-15T13:00:00Z",
   "entries": [
     {
       "@type": "Event",
+      "uid": "e-lower_t",
+      "start": "2020-01-15T13:00:00",
+      "updated": "2020-01-15T13:00:00Z",
       "created": "2020-01-15T13:00:00Z",
+      "title": "date lower_t",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15T13:00:00"
       },
-      "start": "2020-01-15T13:00:00",
-      "timeZone": "America/New_York",
-      "title": "date lower_t",
-      "uid": "e-lower_t",
-      "updated": "2020-01-15T13:00:00Z"
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -394,50 +396,50 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "uid": "g-lower_t",
-  "updated": "2020-01-15T13:00:00Z",
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == date_negoffset.json
 BEGIN:VCALENDAR
+UID:g-negoffset
+LAST-MODIFIED:20200115T163000Z
+VERSION:2.0
 BEGIN:VEVENT
-CREATED:20200115T163000Z
-DTSTAMP:20200115T163000Z
 DTSTART;TZID=America/New_York:20200115T130000
+UID:e-negoffset
+DTSTAMP:20200115T163000Z
+CREATED:20200115T163000Z
+SUMMARY:date negoffset
 DURATION:PT1H
 RRULE:FREQ=DAILY;UNTIL=20200115T180000Z
-SUMMARY:date negoffset
-UID:e-negoffset
 END:VEVENT
-LAST-MODIFIED:20200115T163000Z
-UID:g-negoffset
-VERSION:2.0
 END:VCALENDAR
 
   #1 1579111200 -18000 2020-01-15T13:00:00 [America/New_York] | end 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | ts 1579111200..1579114800 | resolved 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | series #1 rid 1579111200 -18000 2020-01-15T13:00:00 [America/New_York]
 --
 {
   "@type": "Group",
+  "uid": "g-negoffset",
+  "version": "2.0",
+  "updated": "2020-01-15T16:30:00Z",
   "entries": [
     {
       "@type": "Event",
+      "uid": "e-negoffset",
+      "start": "2020-01-15T13:00:00",
+      "updated": "2020-01-15T16:30:00Z",
       "created": "2020-01-15T16:30:00Z",
+      "title": "date negoffset",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15T13:00:00"
       },
-      "start": "2020-01-15T13:00:00",
-      "timeZone": "America/New_York",
-      "title": "date negoffset",
-      "uid": "e-negoffset",
-      "updated": "2020-01-15T16:30:00Z"
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -445,50 +447,50 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "uid": "g-negoffset",
-  "updated": "2020-01-15T16:30:00Z",
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == date_no_seconds.json
 BEGIN:VCALENDAR
+UID:g-no_seconds
+LAST-MODIFIED:20200115T130000Z
+VERSION:2.0
 BEGIN:VEVENT
-CREATED:20200115T130000Z
-DTSTAMP:20200115T130000Z
 DTSTART;TZID=America/New_York:20200115T130000
+UID:e-no_seconds
+DTSTAMP:20200115T130000Z
+CREATED:20200115T130000Z
+SUMMARY:date no_seconds
 DURATION:PT1H
 RRULE:FREQ=DAILY;UNTIL=20200115T180000Z
-SUMMARY:date no_seconds
-UID:e-no_seconds
 END:VEVENT
-LAST-MODIFIED:20200115T130000Z
-UID:g-no_seconds
-VERSION:2.0
 END:VCALENDAR
 
   #1 1579111200 -18000 2020-01-15T13:00:00 [America/New_York] | end 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | ts 1579111200..1579114800 | resolved 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | series #1 rid 1579111200 -18000 2020-01-15T13:00:00 [America/New_York]
 --
 {
   "@type": "Group",
+  "uid": "g-no_seconds",
+  "version": "2.0",
+  "updated": "2020-01-15T13:00:00Z",
   "entries": [
     {
       "@type": "Event",
+      "uid": "e-no_seconds",
+      "start": "2020-01-15T13:00:00",
+      "updated": "2020-01-15T13:00:00Z",
       "created": "2020-01-15T13:00:00Z",
+      "title": "date no_seconds",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15T13:00:00"
       },
-      "start": "2020-01-15T13:00:00",
-      "timeZone": "America/New_York",
-      "title": "date no_seconds",
-      "uid": "e-no_seconds",
-      "updated": "2020-01-15T13:00:00Z"
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -496,50 +498,50 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "uid": "g-no_seconds",
-  "updated": "2020-01-15T13:00:00Z",
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == date_offset.json
 BEGIN:VCALENDAR
+UID:g-offset
+LAST-MODIFIED:20200115T073000Z
+VERSION:2.0
 BEGIN:VEVENT
-CREATED:20200115T073000Z
-DTSTAMP:20200115T073000Z
 DTSTART;TZID=America/New_York:20200115T130000
+UID:e-offset
+DTSTAMP:20200115T073000Z
+CREATED:20200115T073000Z
+SUMMARY:date offset
 DURATION:PT1H
 RRULE:FREQ=DAILY;UNTIL=20200115T180000Z
-SUMMARY:date offset
-UID:e-offset
 END:VEVENT
-LAST-MODIFIED:20200115T073000Z
-UID:g-offset
-VERSION:2.0
 END:VCALENDAR
 
   #1 1579111200 -18000 2020-01-15T13:00:00 [America/New_York] | end 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | ts 1579111200..1579114800 | resolved 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | series #1 rid 1579111200 -18000 2020-01-15T13:00:00 [America/New_York]
 --
 {
   "@type": "Group",
+  "uid": "g-offset",
+  "version": "2.0",
+  "updated": "2020-01-15T07:30:00Z",
   "entries": [
     {
       "@type": "Event",
+      "uid": "e-offset",
+      "start": "2020-01-15T13:00:00",
+      "updated": "2020-01-15T07:30:00Z",
       "created": "2020-01-15T07:30:00Z",
+      "title": "date offset",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15T13:00:00"
       },
-      "start": "2020-01-15T13:00:00",
-      "timeZone": "America/New_York",
-      "title": "date offset",
-      "uid": "e-offset",
-      "updated": "2020-01-15T07:30:00Z"
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -547,48 +549,47 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "uid": "g-offset",
-  "updated": "2020-01-15T07:30:00Z",
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == date_short_fields.json
 BEGIN:VCALENDAR
-BEGIN:VEVENT
-DURATION:PT1H
-JSPROP;JSPTR=created:"2020-1-5T1:2:3"
-JSPROP;JSPTR=recurrenceRule/until:"2020-1-5T1:2:3"
-JSPROP;JSPTR=updated:"2020-1-5T1:2:3"
-RRULE:FREQ=DAILY
-SUMMARY:date short_fields
-UID:e-short_fields
-END:VEVENT
-JSPROP;JSPTR=updated:"2020-1-5T1:2:3"
 UID:g-short_fields
+JSPROP;JSPTR=updated:"2020-1-5T1:2:3"
 VERSION:2.0
+BEGIN:VEVENT
+UID:e-short_fields
+JSPROP;JSPTR=updated:"2020-1-5T1:2:3"
+JSPROP;JSPTR=created:"2020-1-5T1:2:3"
+SUMMARY:date short_fields
+DURATION:PT1H
+JSPROP;JSPTR=recurrenceRule/until:"2020-1-5T1:2:3"
+RRULE:FREQ=DAILY
+END:VEVENT
 END:VCALENDAR
 
   error #1: Missing DTSTART property
 --
 {
   "@type": "Group",
+  "uid": "g-short_fields",
+  "version": "2.0",
   "entries": [
     {
       "@type": "Event",
-      "created": "2020-1-5T1:2:3",
+      "uid": "e-short_fields",
+      "title": "date short_fields",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-1-5T1:2:3"
       },
-      "title": "date short_fields",
-      "uid": "e-short_fields",
-      "updated": "2020-1-5T1:2:3"
+      "updated": "2020-1-5T1:2:3",
+      "created": "2020-1-5T1:2:3"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -596,50 +597,51 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
+    ],
+    "name": "vcalendar"
   },
-  "uid": "g-short_fields",
-  "updated": "2020-1-5T1:2:3",
-  "version": "2.0"
+  "updated": "2020-1-5T1:2:3"
 }
 == date_space.json
 BEGIN:VCALENDAR
+UID:g-space
+LAST-MODIFIED:20200115T130000Z
+VERSION:2.0
 BEGIN:VEVENT
-CREATED:20200115T130000Z
-DTSTAMP:20200115T130000Z
 DTSTART;TZID=America/New_York:20200115T130000
+UID:e-space
+DTSTAMP:20200115T130000Z
+CREATED:20200115T130000Z
+SUMMARY:date space
 DURATION:PT1H
 RRULE:FREQ=DAILY;UNTIL=20200115T180000Z
-SUMMARY:date space
-UID:e-space
 END:VEVENT
-LAST-MODIFIED:20200115T130000Z
-UID:g-space
-VERSION:2.0
 END:VCALENDAR
 
   #1 1579111200 -18000 2020-01-15T13:00:00 [America/New_York] | end 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | ts 1579111200..1579114800 | resolved 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | series #1 rid 1579111200 -18000 2020-01-15T13:00:00 [America/New_York]
 --
 {
   "@type": "Group",
+  "uid": "g-space",
+  "version": "2.0",
+  "updated": "2020-01-15T13:00:00Z",
   "entries": [
     {
       "@type": "Event",
+      "uid": "e-space",
+      "start": "2020-01-15T13:00:00",
+      "updated": "2020-01-15T13:00:00Z",
       "created": "2020-01-15T13:00:00Z",
+      "title": "date space",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15T13:00:00"
       },
-      "start": "2020-01-15T13:00:00",
-      "timeZone": "America/New_York",
-      "title": "date space",
-      "uid": "e-space",
-      "updated": "2020-01-15T13:00:00Z"
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -647,48 +649,47 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "uid": "g-space",
-  "updated": "2020-01-15T13:00:00Z",
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == date_trailing.json
 BEGIN:VCALENDAR
-BEGIN:VEVENT
-DURATION:PT1H
-JSPROP;JSPTR=created:"2020-01-15T13:00:00abc"
-JSPROP;JSPTR=recurrenceRule/until:"2020-01-15T13:00:00abc"
-JSPROP;JSPTR=updated:"2020-01-15T13:00:00abc"
-RRULE:FREQ=DAILY
-SUMMARY:date trailing
-UID:e-trailing
-END:VEVENT
-JSPROP;JSPTR=updated:"2020-01-15T13:00:00abc"
 UID:g-trailing
+JSPROP;JSPTR=updated:"2020-01-15T13:00:00abc"
 VERSION:2.0
+BEGIN:VEVENT
+UID:e-trailing
+JSPROP;JSPTR=updated:"2020-01-15T13:00:00abc"
+JSPROP;JSPTR=created:"2020-01-15T13:00:00abc"
+SUMMARY:date trailing
+DURATION:PT1H
+JSPROP;JSPTR=recurrenceRule/until:"2020-01-15T13:00:00abc"
+RRULE:FREQ=DAILY
+END:VEVENT
 END:VCALENDAR
 
   error #1: Missing DTSTART property
 --
 {
   "@type": "Group",
+  "uid": "g-trailing",
+  "version": "2.0",
   "entries": [
     {
       "@type": "Event",
-      "created": "2020-01-15T13:00:00abc",
+      "uid": "e-trailing",
+      "title": "date trailing",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15T13:00:00abc"
       },
-      "title": "date trailing",
-      "uid": "e-trailing",
-      "updated": "2020-01-15T13:00:00abc"
+      "updated": "2020-01-15T13:00:00abc",
+      "created": "2020-01-15T13:00:00abc"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -696,50 +697,51 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
+    ],
+    "name": "vcalendar"
   },
-  "uid": "g-trailing",
-  "updated": "2020-01-15T13:00:00abc",
-  "version": "2.0"
+  "updated": "2020-01-15T13:00:00abc"
 }
 == date_y1900.json
 BEGIN:VCALENDAR
+UID:g-y1900
+LAST-MODIFIED:19000101T000000Z
+VERSION:2.0
 BEGIN:VEVENT
-CREATED:19000101T000000Z
-DTSTAMP:19000101T000000Z
 DTSTART;TZID=America/New_York:19000101T000000
+UID:e-y1900
+DTSTAMP:19000101T000000Z
+CREATED:19000101T000000Z
+SUMMARY:date y1900
 DURATION:PT1H
 RRULE:FREQ=DAILY;UNTIL=19000101T050000Z
-SUMMARY:date y1900
-UID:e-y1900
 END:VEVENT
-LAST-MODIFIED:19000101T000000Z
-UID:g-y1900
-VERSION:2.0
 END:VCALENDAR
 
   #1 -2208970800 -18000 1900-01-01T00:00:00 [America/New_York] | end -2208967200 -18000 1900-01-01T01:00:00 [America/New_York] | ts -2208970800..-2208967200 | resolved -2208967200 -18000 1900-01-01T01:00:00 [America/New_York] | series #1 rid -2208970800 -18000 1900-01-01T00:00:00 [America/New_York]
 --
 {
   "@type": "Group",
+  "uid": "g-y1900",
+  "version": "2.0",
+  "updated": "1900-01-01T00:00:00Z",
   "entries": [
     {
       "@type": "Event",
+      "uid": "e-y1900",
+      "start": "1900-01-01T00:00:00",
+      "updated": "1900-01-01T00:00:00Z",
       "created": "1900-01-01T00:00:00Z",
+      "title": "date y1900",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "1900-01-01T00:00:00"
       },
-      "start": "1900-01-01T00:00:00",
-      "timeZone": "America/New_York",
-      "title": "date y1900",
-      "uid": "e-y1900",
-      "updated": "1900-01-01T00:00:00Z"
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -747,50 +749,50 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "uid": "g-y1900",
-  "updated": "1900-01-01T00:00:00Z",
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == date_zulu.json
 BEGIN:VCALENDAR
+UID:g-zulu
+LAST-MODIFIED:20200115T130000Z
+VERSION:2.0
 BEGIN:VEVENT
-CREATED:20200115T130000Z
-DTSTAMP:20200115T130000Z
 DTSTART;TZID=America/New_York:20200115T130000
+UID:e-zulu
+DTSTAMP:20200115T130000Z
+CREATED:20200115T130000Z
+SUMMARY:date zulu
 DURATION:PT1H
 RRULE:FREQ=DAILY;UNTIL=20200115T180000Z
-SUMMARY:date zulu
-UID:e-zulu
 END:VEVENT
-LAST-MODIFIED:20200115T130000Z
-UID:g-zulu
-VERSION:2.0
 END:VCALENDAR
 
   #1 1579111200 -18000 2020-01-15T13:00:00 [America/New_York] | end 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | ts 1579111200..1579114800 | resolved 1579114800 -18000 2020-01-15T14:00:00 [America/New_York] | series #1 rid 1579111200 -18000 2020-01-15T13:00:00 [America/New_York]
 --
 {
   "@type": "Group",
+  "uid": "g-zulu",
+  "version": "2.0",
+  "updated": "2020-01-15T13:00:00Z",
   "entries": [
     {
       "@type": "Event",
+      "uid": "e-zulu",
+      "start": "2020-01-15T13:00:00",
+      "updated": "2020-01-15T13:00:00Z",
       "created": "2020-01-15T13:00:00Z",
+      "title": "date zulu",
       "duration": "PT1H",
       "recurrenceRule": {
         "frequency": "daily",
         "until": "2020-01-15T13:00:00"
       },
-      "start": "2020-01-15T13:00:00",
-      "timeZone": "America/New_York",
-      "title": "date zulu",
-      "uid": "e-zulu",
-      "updated": "2020-01-15T13:00:00Z"
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -798,43 +800,40 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "uid": "g-zulu",
-  "updated": "2020-01-15T13:00:00Z",
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == jscal_001.json
 BEGIN:VCALENDAR
-BEGIN:VEVENT
-ATTENDEE;CN="Tom Tool";EMAIL="tom@foobar.example.com";JSID=dG9tQGZvb2Jhci5xlLmNvbQ;PARTSTAT=ACCEPTED:mailto:tom@calendar.example.com
-ATTENDEE;CN="Zoe Zelda";JSID=em9lQGZvb2GFtcGxlLmNvbQ;PARTSTAT=ACCEPTED;ROLE=OWNER,CHAIR:mailto:zoe@foobar.example.com
-CONFERENCE;JSID=0;LABEL="ChatMe meeting room":https://chatme.example.com?id=1234567&pw=a8a24627b63d
-DTSTART;TZID=Africa/Johannesburg:20200108T090000
-DURATION:PT1H
-JSPROP;JSPTR=participants/dG9tQGZvb2Jhci5xlLmNvbQ/roles/attendee:true
-JSPROP;JSPTR=participants/em9lQGZvb2GFtcGxlLmNvbQ/roles/attendee:true
-ORGANIZER:mailto:f245f875-7f63-4a5e-a2c8@schedule.example.com
-RRULE:FREQ=WEEKLY
-SUMMARY:FooBar team meeting
-UID:ee42e41e-1046-4489-9760-c0b85f0dc176
-END:VEVENT
-BEGIN:VEVENT
-ATTENDEE;CN="Tom Tool";EMAIL="tom@foobar.example.com";JSID=dG9tQGZvb2Jhci5xlLmNvbQ;PARTSTAT=DECLINED:mailto:tom@calendar.example.com
-ATTENDEE;CN="Zoe Zelda";JSID=em9lQGZvb2GFtcGxlLmNvbQ;PARTSTAT=ACCEPTED;ROLE=OWNER,CHAIR:mailto:zoe@foobar.example.com
-CONFERENCE;JSID=0;LABEL="ChatMe meeting room":https://chatme.example.com?id=1234567&pw=a8a24627b63d
-DTSTART;TZID=Africa/Johannesburg:20200304T090000
-DURATION:PT1H
-JSPROP;JSPTR=participants/dG9tQGZvb2Jhci5xlLmNvbQ/roles/attendee:true
-JSPROP;JSPTR=participants/em9lQGZvb2GFtcGxlLmNvbQ/roles/attendee:true
-RECURRENCE-ID;TZID=Africa/Johannesburg:20200304T090000
-SUMMARY:FooBar team meeting
-UID:ee42e41e-1046-4489-9760-c0b85f0dc176
-END:VEVENT
 VERSION:2.0
+BEGIN:VEVENT
+DTSTART;TZID=Africa/Johannesburg:20200304T090000
+UID:ee42e41e-1046-4489-9760-c0b85f0dc176
+SUMMARY:FooBar team meeting
+DURATION:PT1H
+CONFERENCE;LABEL="ChatMe meeting room";JSID=0:https://chatme.example.com?id=1234567&pw=a8a24627b63d
+JSPROP;JSPTR=participants/dG9tQGZvb2Jhci5xlLmNvbQ/roles/attendee:true
+ATTENDEE;EMAIL="tom@foobar.example.com";PARTSTAT=DECLINED;CN="Tom Tool";JSID=dG9tQGZvb2Jhci5xlLmNvbQ:mailto:tom@calendar.example.com
+JSPROP;JSPTR=participants/em9lQGZvb2GFtcGxlLmNvbQ/roles/attendee:true
+ATTENDEE;ROLE=OWNER,CHAIR;PARTSTAT=ACCEPTED;CN="Zoe Zelda";JSID=em9lQGZvb2GFtcGxlLmNvbQ:mailto:zoe@foobar.example.com
+RECURRENCE-ID;TZID=Africa/Johannesburg:20200304T090000
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;TZID=Africa/Johannesburg:20200108T090000
+UID:ee42e41e-1046-4489-9760-c0b85f0dc176
+SUMMARY:FooBar team meeting
+DURATION:PT1H
+CONFERENCE;LABEL="ChatMe meeting room";JSID=0:https://chatme.example.com?id=1234567&pw=a8a24627b63d
+RRULE:FREQ=WEEKLY
+JSPROP;JSPTR=participants/dG9tQGZvb2Jhci5xlLmNvbQ/roles/attendee:true
+ATTENDEE;EMAIL="tom@foobar.example.com";PARTSTAT=ACCEPTED;CN="Tom Tool";JSID=dG9tQGZvb2Jhci5xlLmNvbQ:mailto:tom@calendar.example.com
+JSPROP;JSPTR=participants/em9lQGZvb2GFtcGxlLmNvbQ/roles/attendee:true
+ATTENDEE;ROLE=OWNER,CHAIR;PARTSTAT=ACCEPTED;CN="Zoe Zelda";JSID=em9lQGZvb2GFtcGxlLmNvbQ:mailto:zoe@foobar.example.com
+ORGANIZER:mailto:f245f875-7f63-4a5e-a2c8@schedule.example.com
+END:VEVENT
 END:VCALENDAR
 
-  #1 1583305200 +7200 2020-03-04T09:00:00 [Africa/Johannesburg] | end 1583308800 +7200 2020-03-04T10:00:00 [Africa/Johannesburg] | ts 1583305200..1583308800 | resolved 1583308800 +7200 2020-03-04T10:00:00 [Africa/Johannesburg] | series #2 rid 1583305200 +7200 2020-03-04T09:00:00 [Africa/Johannesburg]
   #2 1578466800 +7200 2020-01-08T09:00:00 [Africa/Johannesburg] | end 1578470400 +7200 2020-01-08T10:00:00 [Africa/Johannesburg] | ts 1578466800..1578470400 | resolved 1578470400 +7200 2020-01-08T10:00:00 [Africa/Johannesburg] | series #2 rid 1578466800 +7200 2020-01-08T09:00:00 [Africa/Johannesburg]
   #2 1579071600 +7200 2020-01-15T09:00:00 [Africa/Johannesburg] | end 1579075200 +7200 2020-01-15T10:00:00 [Africa/Johannesburg] | ts 1579071600..1579075200 | resolved 1579075200 +7200 2020-01-15T10:00:00 [Africa/Johannesburg] | series #2 rid 1579071600 +7200 2020-01-15T09:00:00 [Africa/Johannesburg]
   #2 1579676400 +7200 2020-01-22T09:00:00 [Africa/Johannesburg] | end 1579680000 +7200 2020-01-22T10:00:00 [Africa/Johannesburg] | ts 1579676400..1579680000 | resolved 1579680000 +7200 2020-01-22T10:00:00 [Africa/Johannesburg] | series #2 rid 1579676400 +7200 2020-01-22T09:00:00 [Africa/Johannesburg]
@@ -843,6 +842,7 @@ END:VCALENDAR
   #2 1581490800 +7200 2020-02-12T09:00:00 [Africa/Johannesburg] | end 1581494400 +7200 2020-02-12T10:00:00 [Africa/Johannesburg] | ts 1581490800..1581494400 | resolved 1581494400 +7200 2020-02-12T10:00:00 [Africa/Johannesburg] | series #2 rid 1581490800 +7200 2020-02-12T09:00:00 [Africa/Johannesburg]
   #2 1582095600 +7200 2020-02-19T09:00:00 [Africa/Johannesburg] | end 1582099200 +7200 2020-02-19T10:00:00 [Africa/Johannesburg] | ts 1582095600..1582099200 | resolved 1582099200 +7200 2020-02-19T10:00:00 [Africa/Johannesburg] | series #2 rid 1582095600 +7200 2020-02-19T09:00:00 [Africa/Johannesburg]
   #2 1582700400 +7200 2020-02-26T09:00:00 [Africa/Johannesburg] | end 1582704000 +7200 2020-02-26T10:00:00 [Africa/Johannesburg] | ts 1582700400..1582704000 | resolved 1582704000 +7200 2020-02-26T10:00:00 [Africa/Johannesburg] | series #2 rid 1582700400 +7200 2020-02-26T09:00:00 [Africa/Johannesburg]
+  #1 1583305200 +7200 2020-03-04T09:00:00 [Africa/Johannesburg] | end 1583308800 +7200 2020-03-04T10:00:00 [Africa/Johannesburg] | ts 1583305200..1583308800 | resolved 1583308800 +7200 2020-03-04T10:00:00 [Africa/Johannesburg] | series #2 rid 1583305200 +7200 2020-03-04T09:00:00 [Africa/Johannesburg]
   #2 1583910000 +7200 2020-03-11T09:00:00 [Africa/Johannesburg] | end 1583913600 +7200 2020-03-11T10:00:00 [Africa/Johannesburg] | ts 1583910000..1583913600 | resolved 1583913600 +7200 2020-03-11T10:00:00 [Africa/Johannesburg] | series #2 rid 1583910000 +7200 2020-03-11T09:00:00 [Africa/Johannesburg]
   #2 1584514800 +7200 2020-03-18T09:00:00 [Africa/Johannesburg] | end 1584518400 +7200 2020-03-18T10:00:00 [Africa/Johannesburg] | ts 1584514800..1584518400 | resolved 1584518400 +7200 2020-03-18T10:00:00 [Africa/Johannesburg] | series #2 rid 1584514800 +7200 2020-03-18T09:00:00 [Africa/Johannesburg]
   #2 1585119600 +7200 2020-03-25T09:00:00 [Africa/Johannesburg] | end 1585123200 +7200 2020-03-25T10:00:00 [Africa/Johannesburg] | ts 1585119600..1585123200 | resolved 1585123200 +7200 2020-03-25T10:00:00 [Africa/Johannesburg] | series #2 rid 1585119600 +7200 2020-03-25T09:00:00 [Africa/Johannesburg]
@@ -1037,57 +1037,57 @@ END:VCALENDAR
 --
 {
   "@type": "Group",
+  "version": "2.0",
   "entries": [
     {
       "@type": "Event",
-      "duration": "PT1H",
-      "organizerCalendarAddress": "mailto:f245f875-7f63-4a5e-a2c8@schedule.example.com",
+      "uid": "ee42e41e-1046-4489-9760-c0b85f0dc176",
+      "start": "2020-01-08T09:00:00",
       "participants": {
         "dG9tQGZvb2Jhci5xlLmNvbQ": {
-          "@type": "Participant",
           "calendarAddress": "mailto:tom@calendar.example.com",
+          "@type": "Participant",
           "email": "tom@foobar.example.com",
-          "name": "Tom Tool",
           "participationStatus": "accepted",
+          "name": "Tom Tool",
           "roles": {
             "attendee": true
           }
         },
         "em9lQGZvb2GFtcGxlLmNvbQ": {
-          "@type": "Participant",
           "calendarAddress": "mailto:zoe@foobar.example.com",
-          "name": "Zoe Zelda",
-          "participationStatus": "accepted",
+          "@type": "Participant",
           "roles": {
-            "attendee": true,
+            "owner": true,
             "chair": true,
-            "owner": true
-          }
+            "attendee": true
+          },
+          "participationStatus": "accepted",
+          "name": "Zoe Zelda"
         }
       },
-      "recurrenceOverrides": {
-        "2020-03-04T09:00:00": {
-          "participants/dG9tQGZvb2Jhci5xlLmNvbQ/participationStatus": "declined"
+      "title": "FooBar team meeting",
+      "duration": "PT1H",
+      "virtualLocations": {
+        "0": {
+          "uri": "https://chatme.example.com?id=1234567&pw=a8a24627b63d",
+          "@type": "VirtualLocation",
+          "name": "ChatMe meeting room"
         }
       },
       "recurrenceRule": {
         "frequency": "weekly"
       },
-      "start": "2020-01-08T09:00:00",
+      "organizerCalendarAddress": "mailto:f245f875-7f63-4a5e-a2c8@schedule.example.com",
       "timeZone": "Africa/Johannesburg",
-      "title": "FooBar team meeting",
-      "uid": "ee42e41e-1046-4489-9760-c0b85f0dc176",
-      "virtualLocations": {
-        "0": {
-          "@type": "VirtualLocation",
-          "name": "ChatMe meeting room",
-          "uri": "https://chatme.example.com?id=1234567&pw=a8a24627b63d"
+      "recurrenceOverrides": {
+        "2020-03-04T09:00:00": {
+          "participants/dG9tQGZvb2Jhci5xlLmNvbQ/participationStatus": "declined"
         }
       }
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -1095,54 +1095,52 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == jscal_002.json
 BEGIN:VCALENDAR
+VERSION:2.0
 BEGIN:VEVENT
-BEGIN:VLOCATION
-DESCRIPTION:Big Auditorium\, Other Road
-JSID:auditorium
-NAME:Big Auditorium
-END:VLOCATION
-DTSTART;TZID=Europe/London:20200625T100000
-DURATION:PT2H
-RECURRENCE-ID;TZID=Europe/London:20200625T090000
-SUMMARY:Calculus I Exam
-UID:ee42e41e-1046-4489-9760-c0b85f0dc176
-END:VEVENT
-BEGIN:VEVENT
-BEGIN:VLOCATION
-DESCRIPTION:Math Lab I\, Department of Mathematics
-JSID:mlab
-NAME:Math lab room 1
-END:VLOCATION
 DTSTART;TZID=Europe/London:20200107T140000
+UID:ee42e41e-1046-4489-9760-c0b85f0dc176
+SUMMARY:Introduction to Calculus I (optional)
 DURATION:PT1H30M
 RECURRENCE-ID;TZID=Europe/London:20200107T140000
-SUMMARY:Introduction to Calculus I (optional)
-UID:ee42e41e-1046-4489-9760-c0b85f0dc176
-END:VEVENT
-BEGIN:VEVENT
 BEGIN:VLOCATION
+NAME:Math lab room 1
 DESCRIPTION:Math Lab I\, Department of Mathematics
 JSID:mlab
-NAME:Math lab room 1
 END:VLOCATION
-DTSTART;TZID=Europe/London:20200108T090000
-DURATION:PT1H30M
-EXDATE;TZID=Europe/London:20200401T090000
-RRULE:FREQ=WEEKLY;UNTIL=20200624T080000Z
-SUMMARY:Calculus I
-UID:ee42e41e-1046-4489-9760-c0b85f0dc176
 END:VEVENT
-VERSION:2.0
+BEGIN:VEVENT
+DTSTART;TZID=Europe/London:20200625T100000
+UID:ee42e41e-1046-4489-9760-c0b85f0dc176
+SUMMARY:Calculus I Exam
+DURATION:PT2H
+RECURRENCE-ID;TZID=Europe/London:20200625T090000
+BEGIN:VLOCATION
+NAME:Big Auditorium
+DESCRIPTION:Big Auditorium\, Other Road
+JSID:auditorium
+END:VLOCATION
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;TZID=Europe/London:20200108T090000
+UID:ee42e41e-1046-4489-9760-c0b85f0dc176
+SUMMARY:Calculus I
+DURATION:PT1H30M
+RRULE:FREQ=WEEKLY;UNTIL=20200624T080000Z
+EXDATE;TZID=Europe/London:20200401T090000
+BEGIN:VLOCATION
+NAME:Math lab room 1
+DESCRIPTION:Math Lab I\, Department of Mathematics
+JSID:mlab
+END:VLOCATION
+END:VEVENT
 END:VCALENDAR
 
-  #3 1578405600 +0 2020-01-07T14:00:00 [Europe/London] | end 1578411000 +0 2020-01-07T15:30:00 [Europe/London] | ts 1578405600..1578411000 | resolved 1578411000 +0 2020-01-07T15:30:00 [Europe/London] | series #6 rid 1578405600 +0 2020-01-07T14:00:00 [Europe/London]
-  #5 1593075600 +3600 2020-06-25T10:00:00 [Europe/London] | end 1593082800 +3600 2020-06-25T12:00:00 [Europe/London] | ts 1593075600..1593082800 | resolved 1593082800 +3600 2020-06-25T12:00:00 [Europe/London] | series #6 rid 1593072000 +3600 2020-06-25T09:00:00 [Europe/London]
   #6 1578474000 +0 2020-01-08T09:00:00 [Europe/London] | end 1578479400 +0 2020-01-08T10:30:00 [Europe/London] | ts 1578474000..1578479400 | resolved 1578479400 +0 2020-01-08T10:30:00 [Europe/London] | series #6 rid 1578474000 +0 2020-01-08T09:00:00 [Europe/London]
   #6 1579078800 +0 2020-01-15T09:00:00 [Europe/London] | end 1579084200 +0 2020-01-15T10:30:00 [Europe/London] | ts 1579078800..1579084200 | resolved 1579084200 +0 2020-01-15T10:30:00 [Europe/London] | series #6 rid 1579078800 +0 2020-01-15T09:00:00 [Europe/London]
   #6 1579683600 +0 2020-01-22T09:00:00 [Europe/London] | end 1579689000 +0 2020-01-22T10:30:00 [Europe/London] | ts 1579683600..1579689000 | resolved 1579689000 +0 2020-01-22T10:30:00 [Europe/London] | series #6 rid 1579683600 +0 2020-01-22T09:00:00 [Europe/London]
@@ -1167,58 +1165,60 @@ END:VCALENDAR
   #6 1591776000 +3600 2020-06-10T09:00:00 [Europe/London] | end 1591781400 +3600 2020-06-10T10:30:00 [Europe/London] | ts 1591776000..1591781400 | resolved 1591781400 +3600 2020-06-10T10:30:00 [Europe/London] | series #6 rid 1591776000 +3600 2020-06-10T09:00:00 [Europe/London]
   #6 1592380800 +3600 2020-06-17T09:00:00 [Europe/London] | end 1592386200 +3600 2020-06-17T10:30:00 [Europe/London] | ts 1592380800..1592386200 | resolved 1592386200 +3600 2020-06-17T10:30:00 [Europe/London] | series #6 rid 1592380800 +3600 2020-06-17T09:00:00 [Europe/London]
   #6 1592985600 +3600 2020-06-24T09:00:00 [Europe/London] | end 1592991000 +3600 2020-06-24T10:30:00 [Europe/London] | ts 1592985600..1592991000 | resolved 1592991000 +3600 2020-06-24T10:30:00 [Europe/London] | series #6 rid 1592985600 +3600 2020-06-24T09:00:00 [Europe/London]
+  #3 1578405600 +0 2020-01-07T14:00:00 [Europe/London] | end 1578411000 +0 2020-01-07T15:30:00 [Europe/London] | ts 1578405600..1578411000 | resolved 1578411000 +0 2020-01-07T15:30:00 [Europe/London] | series #6 rid 1578405600 +0 2020-01-07T14:00:00 [Europe/London]
+  #5 1593075600 +3600 2020-06-25T10:00:00 [Europe/London] | end 1593082800 +3600 2020-06-25T12:00:00 [Europe/London] | ts 1593075600..1593082800 | resolved 1593082800 +3600 2020-06-25T12:00:00 [Europe/London] | series #6 rid 1593072000 +3600 2020-06-25T09:00:00 [Europe/London]
 --
 {
   "@type": "Group",
+  "version": "2.0",
   "entries": [
     {
       "@type": "Event",
-      "duration": "PT1H30M",
+      "uid": "ee42e41e-1046-4489-9760-c0b85f0dc176",
       "locations": {
         "mlab": {
           "@type": "Location",
+          "name": "Math lab room 1",
           "description": "Math Lab I, Department of Mathematics",
           "iCalendar": {
             "name": "vlocation"
-          },
-          "name": "Math lab room 1"
+          }
         }
       },
-      "recurrenceOverrides": {
-        "2020-01-07T14:00:00": {
-          "title": "Introduction to Calculus I (optional)"
-        },
-        "2020-04-01T09:00:00": {
-          "excluded": true
-        },
-        "2020-06-25T09:00:00": {
-          "duration": "PT2H",
-          "locations": {
-            "auditorium": {
-              "@type": "Location",
-              "description": "Big Auditorium, Other Road",
-              "iCalendar": {
-                "name": "vlocation"
-              },
-              "name": "Big Auditorium"
-            }
-          },
-          "start": "2020-06-25T10:00:00",
-          "title": "Calculus I Exam"
-        }
-      },
+      "start": "2020-01-08T09:00:00",
+      "title": "Calculus I",
+      "duration": "PT1H30M",
       "recurrenceRule": {
         "frequency": "weekly",
         "until": "2020-06-24T09:00:00"
       },
-      "start": "2020-01-08T09:00:00",
-      "timeZone": "Europe/London",
-      "title": "Calculus I",
-      "uid": "ee42e41e-1046-4489-9760-c0b85f0dc176"
+      "recurrenceOverrides": {
+        "2020-04-01T09:00:00": {
+          "excluded": true
+        },
+        "2020-01-07T14:00:00": {
+          "title": "Introduction to Calculus I (optional)"
+        },
+        "2020-06-25T09:00:00": {
+          "locations": {
+            "auditorium": {
+              "@type": "Location",
+              "name": "Big Auditorium",
+              "description": "Big Auditorium, Other Road",
+              "iCalendar": {
+                "name": "vlocation"
+              }
+            }
+          },
+          "start": "2020-06-25T10:00:00",
+          "title": "Calculus I Exam",
+          "duration": "PT2H"
+        }
+      },
+      "timeZone": "Europe/London"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -1226,82 +1226,82 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }
 == jscal_003.json
 BEGIN:VCALENDAR
-BEGIN:VEVENT
-BEGIN:VLOCATION
-COORDINATES:geo:40.7637,-73.9748
-JSID:ee42e41e-1046-4489-9760-c0b85f0dc176
-LOCATION-TYPE:parking
-NAME:BAZ Parking\, 9 West 57th Street\, New York
-END:VLOCATION
-BEGIN:VLOCATION
-COORDINATES:geo:40.7829,-73.9654
-DESCRIPTION:Music Bowl\, Central Park\, New York
-JSID:c0503d30-8c50-4372-87b5-7657e8e0fedd
-NAME:The Music Bowl
-END:VLOCATION
-CONFERENCE;JSID=vloc1;LABEL="Free live Stream from Music Bowl":https://stream.example.com/the_band_2020
-DESCRIPTION:Go see the biggest music event ever!
-DTSTART;TZID=America/New_York:20200704T170000
-DURATION:PT3H
-LOCATION;DERIVED=TRUE;JSID=c0503d30-8c50-4372-87b5-7657e8e0fedd:The Music Bowl
-SUMMARY;LANGUAGE=en:Live from Music Bowl: The Band
-END:VEVENT
 VERSION:2.0
+BEGIN:VEVENT
+DTSTART;TZID=America/New_York:20200704T170000
+SUMMARY;LANGUAGE=en:Live from Music Bowl: The Band
+DESCRIPTION:Go see the biggest music event ever!
+DURATION:PT3H
+LOCATION;JSID=c0503d30-8c50-4372-87b5-7657e8e0fedd;DERIVED=TRUE:The Music Bowl
+CONFERENCE;LABEL="Free live Stream from Music Bowl";JSID=vloc1:https://stream.example.com/the_band_2020
+BEGIN:VLOCATION
+NAME:The Music Bowl
+DESCRIPTION:Music Bowl\, Central Park\, New York
+COORDINATES:geo:40.7829,-73.9654
+JSID:c0503d30-8c50-4372-87b5-7657e8e0fedd
+END:VLOCATION
+BEGIN:VLOCATION
+NAME:BAZ Parking\, 9 West 57th Street\, New York
+COORDINATES:geo:40.7637,-73.9748
+LOCATION-TYPE:parking
+JSID:ee42e41e-1046-4489-9760-c0b85f0dc176
+END:VLOCATION
+END:VEVENT
 END:VCALENDAR
 
   #3 1593896400 -14400 2020-07-04T17:00:00 [America/New_York] | end 1593907200 -14400 2020-07-04T20:00:00 [America/New_York] | ts 1593896400..1593907200 | resolved 1593907200 -14400 2020-07-04T20:00:00 [America/New_York]
 --
 {
   "@type": "Group",
+  "version": "2.0",
   "entries": [
     {
       "@type": "Event",
-      "description": "Go see the biggest music event ever!",
-      "duration": "PT3H",
-      "locale": "en",
       "locations": {
         "c0503d30-8c50-4372-87b5-7657e8e0fedd": {
           "@type": "Location",
-          "coordinates": "geo:40.7829,-73.9654",
+          "name": "The Music Bowl",
           "description": "Music Bowl, Central Park, New York",
+          "coordinates": "geo:40.7829,-73.9654",
           "iCalendar": {
             "name": "vlocation"
-          },
-          "name": "The Music Bowl"
+          }
         },
         "ee42e41e-1046-4489-9760-c0b85f0dc176": {
           "@type": "Location",
+          "name": "BAZ Parking, 9 West 57th Street, New York",
           "coordinates": "geo:40.7637,-73.9748",
-          "iCalendar": {
-            "name": "vlocation"
-          },
           "locationTypes": {
             "parking": true
           },
-          "name": "BAZ Parking, 9 West 57th Street, New York"
+          "iCalendar": {
+            "name": "vlocation"
+          }
         }
       },
-      "mainLocationId": "c0503d30-8c50-4372-87b5-7657e8e0fedd",
       "start": "2020-07-04T17:00:00",
-      "timeZone": "America/New_York",
+      "mainLocationId": "c0503d30-8c50-4372-87b5-7657e8e0fedd",
+      "locale": "en",
       "title": "Live from Music Bowl: The Band",
+      "description": "Go see the biggest music event ever!",
+      "duration": "PT3H",
       "virtualLocations": {
         "vloc1": {
+          "uri": "https://stream.example.com/the_band_2020",
           "@type": "VirtualLocation",
-          "name": "Free live Stream from Music Bowl",
-          "uri": "https://stream.example.com/the_band_2020"
+          "name": "Free live Stream from Music Bowl"
         }
-      }
+      },
+      "timeZone": "America/New_York"
     }
   ],
   "iCalendar": {
-    "name": "vcalendar",
     "properties": [
       [
         "version",
@@ -1309,7 +1309,7 @@ END:VCALENDAR
         "unknown",
         "2.0"
       ]
-    ]
-  },
-  "version": "2.0"
+    ],
+    "name": "vcalendar"
+  }
 }

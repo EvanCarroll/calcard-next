@@ -119,16 +119,13 @@ fn do_convert(input: &str) -> ConvertResult {
             Entry::VCard(vcard) => {
                 let jscontact = vcard.into_jscontact::<String, String>();
                 let conversion = jscontact.to_string_pretty();
-                match jscontact.into_vcard() {
-                    Ok(roundtrip) => ConvertResult::ok(
-                        "vCard",
-                        "JSContact",
-                        conversion,
-                        roundtrip.to_string(),
-                        Vec::new(),
-                    ),
-                    Err(err) => ConvertResult::error(format!("{BUG} ({err})")),
-                }
+                ConvertResult::ok(
+                    "vCard",
+                    "JSContact",
+                    conversion,
+                    jscontact.into_vcard().to_string(),
+                    Vec::new(),
+                )
             }
             Entry::InvalidLine(text) => ConvertResult::error(format!("Invalid line found: {text}")),
             Entry::UnexpectedComponentEnd { expected, found } => ConvertResult::error(format!(
@@ -170,14 +167,12 @@ fn do_convert(input: &str) -> ConvertResult {
             }
         } else if source.contains("\"Card\"") {
             match JSContact::<String, String>::parse(source.trim_end()) {
-                Ok(jscontact) => match jscontact.into_vcard() {
-                    Ok(vcard) => {
-                        let conversion = vcard.to_string();
-                        let roundtrip = vcard.into_jscontact::<String, String>().to_string_pretty();
-                        ConvertResult::ok("JSContact", "vCard", conversion, roundtrip, Vec::new())
-                    }
-                    Err(err) => ConvertResult::error(format!("{BUG} ({err})")),
-                },
+                Ok(jscontact) => {
+                    let vcard = jscontact.into_vcard();
+                    let conversion = vcard.to_string();
+                    let roundtrip = vcard.into_jscontact::<String, String>().to_string_pretty();
+                    ConvertResult::ok("JSContact", "vCard", conversion, roundtrip, Vec::new())
+                }
                 Err(err) => ConvertResult::error(format!("Failed to parse JSContact: {err}")),
             }
         } else {
@@ -202,22 +197,14 @@ fn expand(expanded: CalendarExpand) -> Vec<Occurrence> {
     events
         .into_iter()
         .map(|event| Occurrence {
-            from: format!(
-                "{} ({})",
-                event.start.strftime("%a %b %-d, %Y %-I:%M%P"),
-                {
-                    let tz = event.start.tz();
-                    tz.name().unwrap_or_else(|| Cow::Owned(tz.to_string()))
-                }
-            ),
-            to: format!(
-                "{} ({})",
-                event.end.strftime("%a %b %-d, %Y %-I:%M%P"),
-                {
-                    let tz = event.end.tz();
-                    tz.name().unwrap_or_else(|| Cow::Owned(tz.to_string()))
-                }
-            ),
+            from: format!("{} ({})", event.start.strftime("%a %b %-d, %Y %-I:%M%P"), {
+                let tz = event.start.tz();
+                tz.name().unwrap_or_else(|| Cow::Owned(tz.to_string()))
+            }),
+            to: format!("{} ({})", event.end.strftime("%a %b %-d, %Y %-I:%M%P"), {
+                let tz = event.end.tz();
+                tz.name().unwrap_or_else(|| Cow::Owned(tz.to_string()))
+            }),
         })
         .collect()
 }

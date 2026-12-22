@@ -223,7 +223,7 @@ impl<I: JSCalendarId, B: JSCalendarId> JSCalendar<'_, I, B> {
     /// specification are not checked, and `@type` is checked by
     /// [`JSCalendar::validate`].
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
-        jsdiag::diagnostics::<CalendarSchema<I, B>>(&self.0)
+        jsdiag::diagnostics::<CalendarSchema<I, B>>(self.as_value())
     }
 }
 
@@ -285,7 +285,7 @@ mod tests {
             T::OffsetTrigger,
             T::AbsoluteTrigger,
         ];
-        let names = include_str!("types.rs")
+        let names = include_str!("names.rs")
             .lines()
             .filter_map(|line| line.trim().strip_prefix('"')?.split('"').next());
         for name in names {
@@ -293,9 +293,9 @@ mod tests {
                 continue;
             };
             let key = Key::Property(property.clone());
-            let parsed = SAMPLES.iter().any(|sample| {
-                JSCalendarValue::<String, String>::try_parse::<()>(&key, sample).is_some()
-            });
+            let parsed = SAMPLES
+                .iter()
+                .any(|sample| JSCalendarValue::<String, String>::try_parse(&key, sample).is_some());
             for typ in types {
                 let item = match Schema::shape(typ, &property) {
                     Some(Shape::Item(item) | Shape::Array(item)) => item,
@@ -317,7 +317,7 @@ mod tests {
     fn slots_are_typed() {
         use crate::common::jstype::TypeSchema;
         type Schema = CalendarSchema<String, String>;
-        let names = include_str!("types.rs")
+        let names = include_str!("names.rs")
             .lines()
             .filter_map(|line| line.trim().strip_prefix('"')?.split('"').next());
         for name in names {

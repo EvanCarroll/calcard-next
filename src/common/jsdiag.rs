@@ -28,7 +28,7 @@
 //! The `@type` of each object is left to [`jstype::validate`], which runs on
 //! parse, and so is a value at an object position that is not an object.
 
-use super::jstype::{self, JsValue, Tag, TypeSchema, Typed, Visitor};
+use super::jstype::{self, JsValue, Step, Tag, TypeSchema, Typed, Visitor};
 use crate::diagnostic::{Diagnostic, DiagnosticKind, Location};
 use crate::json::{Element, Key, Property, Value};
 use std::ops::ControlFlow;
@@ -134,7 +134,12 @@ struct Diagnose {
 }
 
 impl Diagnose {
-    fn report<S: TypeSchema>(&mut self, path: &[String], property: &str, kind: DiagnosticKind) {
+    fn report<S: TypeSchema>(
+        &mut self,
+        path: &[Step<'_, S::P>],
+        property: &str,
+        kind: DiagnosticKind,
+    ) {
         self.diagnostics.push(Diagnostic::new(
             Location::Json(jstype::pointer::<S>(path)),
             property,
@@ -143,17 +148,17 @@ impl Diagnose {
     }
 
     /// Checks the property `key` of an object of type `typ`.
-    fn property<S: PropertySchema>(
+    fn property<'a, S: PropertySchema>(
         &mut self,
         typ: S::Type,
         key: &Key<'_, S::P>,
-        value: &JsValue<'_, S>,
-        path: &mut Vec<String>,
+        value: &'a JsValue<'a, S>,
+        path: &mut Vec<Step<'a, S::P>>,
     ) {
         if *key == S::type_key() {
             return;
         }
-        let name = key.to_string();
+        let name = key.to_cow();
         let kind = match key {
             Key::Property(property) if S::is_name(property) => match S::shape(typ, property) {
                 Some(shape) => {
@@ -171,15 +176,15 @@ impl Diagnose {
 
     /// Checks the value of a property defined for its object.
     #[allow(clippy::too_many_arguments)]
-    fn value<S: PropertySchema>(
+    fn value<'a, S: PropertySchema>(
         &mut self,
         typ: S::Type,
         key: &Key<'_, S::P>,
         property: &S::P,
         shape: Shape,
-        value: &JsValue<'_, S>,
+        value: &'a JsValue<'a, S>,
         name: &str,
-        path: &mut Vec<String>,
+        path: &mut Vec<Step<'a, S::P>>,
     ) {
         // An optional property may be null to mean its default, as JMAP
         // sets it.
@@ -192,7 +197,7 @@ impl Diagnose {
             Shape::Array(item) => match value {
                 Value::Array(values) => {
                     for (index, value) in values.iter().enumerate() {
-                        path.push(index.to_string());
+                        path.push(Step::Index(index));
                         self.item::<S>(key, item, value, name, path);
                         path.pop();
                     }
@@ -202,12 +207,12 @@ impl Diagnose {
             Shape::Map(keys, item) => match value {
                 Value::Object(map) => {
                     for (map_key, value) in map.iter() {
-                        let text = map_key.to_string();
-                        path.push(text.to_string());
+                        path.push(Step::Key(map_key));
                         // A key built in code, rather than parsed, may hold a
                         // registered value as text.
                         if keys == Keys::Token
-                            && !matches!(map_key, Key::Property(_))
+                            && let Key::Borrowed(_) | Key::Owned(_) = map_key
+                            && let text = map_key.to_cow()
                             && S::P::try_parse(Some(key), &text).is_none()
                         {
                             let kind = if is_vendor(&text) {
@@ -249,7 +254,7 @@ impl Diagnose {
         item: Item,
         value: &JsValue<'_, S>,
         name: &str,
-        path: &[String],
+        path: &[Step<'_, S::P>],
     ) {
         let kind = match (item, value) {
             (_, Value::Element(_))
@@ -259,7 +264,7 @@ impl Diagnose {
             // A value built in code, or set by a patch whose key the parser
             // did not read as a pointer, may hold a valid value as text.
             (Item::Parsed | Item::Token, Value::Str(text))
-                if S::E::try_parse::<S::P>(key, text).is_some() =>
+                if S::E::try_parse(key, text).is_some() =>
             {
                 return;
             }
@@ -274,7 +279,7 @@ impl Diagnose {
 impl<S: PropertySchema> Visitor<S> for Diagnose {
     type Break = std::convert::Infallible;
 
-    fn not_object(&mut self, _: &Typed<S::Type>, _: &[String]) -> ControlFlow<Self::Break> {
+    fn not_object(&mut self, _: &Typed<S::Type>, _: &[Step<'_, S::P>]) -> ControlFlow<Self::Break> {
         ControlFlow::Continue(())
     }
 
@@ -284,7 +289,7 @@ impl<S: PropertySchema> Visitor<S> for Diagnose {
         &mut self,
         typed: &Typed<S::Type>,
         tag: Tag<'_, S::Type>,
-        path: &[String],
+        path: &[Step<'_, S::P>],
     ) -> ControlFlow<Self::Break> {
         if typed.open {
             let name = match tag {
@@ -302,24 +307,24 @@ impl<S: PropertySchema> Visitor<S> for Diagnose {
         ControlFlow::Continue(())
     }
 
-    fn property(
+    fn property<'a>(
         &mut self,
         typ: S::Type,
-        key: &Key<'_, S::P>,
-        value: &JsValue<'_, S>,
-        path: &mut Vec<String>,
+        key: &'a Key<'a, S::P>,
+        value: &'a JsValue<'a, S>,
+        path: &mut Vec<Step<'a, S::P>>,
     ) -> ControlFlow<Self::Break> {
         Diagnose::property::<S>(self, typ, key, value, path);
         ControlFlow::Continue(())
     }
 
     /// A patched property is checked against the object its pointer ends in.
-    fn patch_property(
+    fn patch_property<'a>(
         &mut self,
         root: S::Type,
-        key: &Key<'_, S::P>,
-        value: &JsValue<'_, S>,
-        path: &mut Vec<String>,
+        key: &'a Key<'a, S::P>,
+        value: &'a JsValue<'a, S>,
+        path: &mut Vec<Step<'a, S::P>>,
     ) -> ControlFlow<Self::Break> {
         if !matches!(value, Value::Null) {
             jstype::with_patch_property::<S, _>(root, key, |parent, key| {

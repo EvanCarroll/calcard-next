@@ -9,7 +9,7 @@
 //! draft-ietf-calext-jscalendarbis, Section 4.3), so diagnostics must not
 //! report them as misplaced.
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::jscalendar::JSCalendar;
 

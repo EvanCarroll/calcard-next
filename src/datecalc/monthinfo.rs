@@ -4,125 +4,98 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
-use super::{
-    rrule::{NWeekday, RRule},
-    utils::pymod,
-    yearinfo::YearInfo,
-};
+use super::{DayBits, rrule::Rule, yearinfo::YearInfo};
 use crate::icalendar::ICalendarFrequency;
 
+/// The days a BYDAY with an ordinal (such as `2TU` or `-1FR`) selects, for
+/// the period they were computed for.
 #[derive(Debug, Clone)]
-pub(crate) struct MonthInfo {
-    pub last_year: i32,
-    pub last_month: u8,
-    pub neg_weekday_mask: Vec<u8>,
+pub(crate) struct NthWeekdays {
+    pub year: i32,
+    pub month: u8,
+    pub days: DayBits,
 }
 
-impl MonthInfo {
-    pub fn new(year_info: &YearInfo, month: u8, rrule: &RRule) -> Self {
-        let neg_weekday_mask = Self::get_neg_weekday_mask(year_info, month, rrule);
-        Self {
-            last_year: year_info.year,
-            last_month: month,
-            neg_weekday_mask,
-        }
-    }
-
-    fn get_neg_weekday_mask(year_info: &YearInfo, month: u8, rrule: &RRule) -> Vec<u8> {
-        let YearInfo {
-            year_len,
-            month_range,
-            weekday_mask,
-            ..
-        } = year_info;
-
-        // Build up `ranges`
-        let mut ranges = vec![];
-        if rrule.freq == ICalendarFrequency::Yearly {
-            if rrule.by_month.is_empty() {
-                ranges.push((0, u32::from(*year_len) - 1));
-            } else {
-                for month in &rrule.by_month {
-                    let month = usize::from(month.month());
-                    let first = u32::from(month_range[month - 1]);
-                    let last = u32::from(month_range[month]);
-                    ranges.push((first, last - 1));
-                }
-            }
-        } else if rrule.freq == ICalendarFrequency::Monthly {
+impl NthWeekdays {
+    /// The days for the month (of a MONTHLY rule) or the year (of a YEARLY
+    /// rule, within its BYMONTH months). `None` for another frequency, in
+    /// which the ordinal selects nothing.
+    pub fn new(year_info: &YearInfo, month: u8, rule: &Rule) -> Option<Self> {
+        let mut days = DayBits::default();
+        let month_days = |month: u8| {
             let month = usize::from(month);
-            let first = u32::from(month_range[month - 1]);
-            let last = u32::from(month_range[month]);
-            ranges.push((first, last - 1));
-        }
-
-        if ranges.is_empty() {
-            return vec![];
-        }
-
-        // Weekly frequency won't get here, so we may not
-        // care about cross-year weekly periods.
-        let mut neg_weekday_mask = vec![0; usize::from(*year_len)];
-
-        // Loop over `ranges`
-        for (first, last) in ranges {
-            for by_weekday in &rrule.by_weekday {
-                // Only check Nth occurrences here
-                if let NWeekday::Nth(number, weekday) = by_weekday {
-                    let weekday = i16::from(weekday.to_monday_zero_offset());
-                    let nth_weekday = if *number < 0 {
-                        let number = match u32::try_from(-number) {
-                            Ok(num) => num,
-                            _ => continue,
-                        };
-                        let nth_last_week = match last.checked_sub((number - 1) * 7) {
-                            Some(val) => val,
-                            None => continue,
-                        };
-                        let index = match usize::try_from(nth_last_week) {
-                            Ok(i) => i,
-                            _ => continue,
-                        };
-                        let nth_last_weekday = match weekday_mask.get(index) {
-                            Some(val) => (*val) as i16,
-                            None => continue,
-                        };
-
-                        // Adjust to get the correct weekday
-                        let modulo = (pymod(nth_last_weekday - weekday, 7)) as u32;
-                        match nth_last_week.checked_sub(modulo) {
-                            Some(val) => val,
-                            None => continue,
-                        }
-                    } else {
-                        let number = match u32::try_from(number - 1) {
-                            Ok(num) => num,
-                            _ => continue,
-                        };
-                        let nth_first_day = first + number * 7;
-                        let index = match usize::try_from(nth_first_day) {
-                            Ok(i) => i,
-                            _ => continue,
-                        };
-                        let nth_first_day_weekday = match weekday_mask.get(index) {
-                            Some(val) => (*val) as i16,
-                            None => continue,
-                        };
-
-                        // Adjust to get the correct weekday
-                        let a = (7 - nth_first_day_weekday + weekday) as u32;
-                        nth_first_day + pymod(a, 7)
-                    };
-                    if first <= nth_weekday
-                        && nth_weekday <= last
-                        && let Ok(nth_weekday) = usize::try_from(nth_weekday)
-                    {
-                        neg_weekday_mask[nth_weekday] = 1;
-                    }
+            Some((
+                u32::from(*year_info.month_range.get(month.checked_sub(1)?)?),
+                u32::from(*year_info.month_range.get(month)?).checked_sub(1)?,
+            ))
+        };
+        match rule.freq {
+            ICalendarFrequency::Yearly if rule.month_numbers.is_empty() => {
+                mark(
+                    &mut days,
+                    year_info,
+                    rule,
+                    0,
+                    u32::from(year_info.year_len) - 1,
+                );
+            }
+            ICalendarFrequency::Yearly => {
+                for (first, last) in rule.month_numbers.iter().filter_map(|m| month_days(*m)) {
+                    mark(&mut days, year_info, rule, first, last);
                 }
             }
+            ICalendarFrequency::Monthly => {
+                if let Some((first, last)) = month_days(month) {
+                    mark(&mut days, year_info, rule, first, last);
+                }
+            }
+            _ => return None,
         }
+        Some(Self {
+            year: year_info.year,
+            month,
+            days,
+        })
+    }
+}
 
-        neg_weekday_mask
+/// Marks the days the rule's ordinal weekdays select between the days
+/// `first` and `last` of the year.
+fn mark(days: &mut DayBits, year_info: &YearInfo, rule: &Rule, first: u32, last: u32) {
+    let weekday_of = |day: u32| {
+        year_info
+            .weekday_mask
+            .get(day as usize)
+            .map(|weekday| *weekday as i32)
+    };
+    for &(number, weekday) in &rule.nth_weekdays {
+        let weekday = i32::from(weekday);
+        let nth_weekday = if number < 0 {
+            let Some(nth_last_week) = last.checked_sub((u32::from(number.unsigned_abs()) - 1) * 7)
+            else {
+                continue;
+            };
+            let Some(nth_last_weekday) = weekday_of(nth_last_week) else {
+                continue;
+            };
+            // Adjust to get the correct weekday
+            match nth_last_week.checked_sub((nth_last_weekday - weekday).rem_euclid(7) as u32) {
+                Some(day) => day,
+                None => continue,
+            }
+        } else {
+            let Ok(number) = u32::try_from(number - 1) else {
+                continue;
+            };
+            let nth_first_day = first + number * 7;
+            let Some(nth_first_day_weekday) = weekday_of(nth_first_day) else {
+                continue;
+            };
+            // Adjust to get the correct weekday
+            nth_first_day + (7 - nth_first_day_weekday + weekday).rem_euclid(7) as u32
+        };
+        if first <= nth_weekday && nth_weekday <= last {
+            days.set(nth_weekday as usize);
+        }
     }
 }

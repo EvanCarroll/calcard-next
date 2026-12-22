@@ -133,7 +133,7 @@ let jscontact = JSContact::<String, String>::parse(input).unwrap();
 println!("Parsed JSContact: {}", jscontact.to_string_pretty());
 ```
 
-`JSCalendar::parse` and `JSContact::parse` check that the `@type` of each object fits its position, as RFC 9553, Section 1.3.4 and jscalendarbis, Section 1.4.3 require. The topmost object must have `@type`; an object elsewhere may leave it out, but if it sets it, it must name the type its property holds, such as `"Participant"` in `participants`. An invalid document is reported as `error::ParseError::Type`. `into_icalendar` and `into_vcard` run the same check, since a document can also be built without `parse`, and report `error::ConvertError`. `validate()` runs the check on its own.
+`JSCalendar::parse` and `JSContact::parse` check that the `@type` of each object fits its position, as RFC 9553, Section 1.3.4 and jscalendarbis, Section 1.4.3 require. The topmost object must have `@type`; an object elsewhere may leave it out, but if it sets it, it must name the type its property holds, such as `"Participant"` in `participants`. An invalid document is reported as `error::ParseError::Type`. A `JSContact` is checked when it is made, by `parse` or by `JSContact::new`, so `into_vcard` does not fail. A `JSCalendar` can be built or changed without `parse`, and 1.0 data is upgraded before it converts, so `into_icalendar` runs the check on a value that has not passed it and reports `error::ConvertError`; `JSCalendar::validate()` runs the check on its own.
 
 ### Converting to/from iCalendar and JSCalendar
 
@@ -154,7 +154,7 @@ let jscalendar = ICalendar::parse(&input).unwrap().into_jscalendar::<String, Str
 To convert a JSContact to a vCard, use the `JSContact::into_vcard` method:
 
 ```rust
-let vcard = JSContact::<String, String>::parse(input).unwrap().into_vcard().unwrap();
+let vcard = JSContact::<String, String>::parse(input).unwrap().into_vcard();
 ```
 
 To convert a vCard to a JSContact, use the `VCard::into_jscontact` method:
@@ -218,8 +218,8 @@ To fuzz the library with `cargo-fuzz`:
 
 Licensed under either of
 
- * Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or http://www.apache.org/licenses/LICENSE-2.0)
- * MIT license ([LICENSE-MIT](LICENSE-MIT) or http://opensource.org/licenses/MIT)
+ * Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <http://www.apache.org/licenses/LICENSE-2.0>)
+ * MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
 
 at your option.
 

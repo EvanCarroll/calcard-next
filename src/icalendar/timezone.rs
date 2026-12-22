@@ -53,74 +53,85 @@ where
     }
 }
 
-impl ICalendar {
-    pub fn timezones(&self) -> impl Iterator<Item = &ICalendarComponent> {
-        self.components
-            .iter()
-            .filter(|comp| matches!(comp.component_type, ICalendarComponentType::VTimezone))
-    }
+// What reads the time zones of a calendar is the same for the native types
+// and for their archived forms, and is written once for both.
+macro_rules! impl_timezone_accessors {
+    () => {
+        impl Calendar {
+            pub fn timezones(&self) -> impl Iterator<Item = &Component> {
+                self.components
+                    .iter()
+                    .filter(|comp| matches!(comp.component_type, ComponentType::VTimezone))
+            }
 
-    pub fn is_timezone(&self) -> bool {
-        self.timezones().count() == 1
-    }
+            pub fn is_timezone(&self) -> bool {
+                self.timezones().count() == 1
+            }
 
-    pub fn build_tz_resolver(&self) -> TzResolver<&'_ str> {
-        TzResolver {
-            tzs: self.timezones().filter_map(|tz| tz.timezone()).collect(),
-            default: Tz::Floating,
-        }
-    }
-
-    pub fn build_owned_tz_resolver(&self) -> TzResolver<String> {
-        TzResolver {
-            tzs: self
-                .timezones()
-                .filter_map(|tz| tz.timezone())
-                .map(|(name, tz)| (name.to_string(), tz))
-                .collect(),
-            default: Tz::Floating,
-        }
-    }
-}
-
-impl ICalendarComponent {
-    pub fn timezone(&self) -> Option<(&str, Tz)> {
-        let mut tz_name = None;
-        let mut tz_id = None;
-        let mut tz_lic = None;
-        let mut tz_cdo_id = None;
-
-        for entry in &self.entries {
-            match (&entry.name, entry.values.first()) {
-                (ICalendarProperty::Tzid, Some(ICalendarValue::Text(id))) => {
-                    tz_id = Tz::from_str(id).ok();
-                    tz_name = Some(id.as_str());
+            pub fn build_tz_resolver(&self) -> TzResolver<&'_ str> {
+                TzResolver {
+                    tzs: self.timezones().filter_map(|tz| tz.timezone()).collect(),
+                    default: Tz::Floating,
                 }
-                (ICalendarProperty::Other(value), Some(ICalendarValue::Text(id))) => {
-                    hashify::fnc_map!(value.as_bytes(),
-                        "X-LIC-LOCATION" => {
-                            tz_lic = Tz::from_str(id.strip_prefix("SystemV/").unwrap_or(id.as_str())).ok();
-                        },
-                        "X-MICROSOFT-CDO-TZID" => {
-                            tz_cdo_id = Tz::from_ms_cdo_zone_id(id);
-                        },
-                        _ => {}
-                    );
+            }
+
+            pub fn build_owned_tz_resolver(&self) -> TzResolver<String> {
+                TzResolver {
+                    tzs: self
+                        .timezones()
+                        .filter_map(|tz| tz.timezone())
+                        .map(|(name, tz)| (name.to_string(), tz))
+                        .collect(),
+                    default: Tz::Floating,
                 }
-                _ => (),
             }
         }
 
-        tz_name.zip(tz_id.or(tz_lic).or(tz_cdo_id))
-    }
+        impl Component {
+            pub fn timezone(&self) -> Option<(&str, Tz)> {
+                let mut tz_name = None;
+                let mut tz_id = None;
+                let mut tz_lic = None;
+                let mut tz_cdo_id = None;
+
+                for entry in self.entries.iter() {
+                    match (&entry.name, entry.values.first()) {
+                        (Property::Tzid, Some(Value::Text(id))) => {
+                            tz_id = Tz::from_str(id.as_str()).ok();
+                            tz_name = Some(id.as_str());
+                        }
+                        (Property::Other(value), Some(Value::Text(id))) => {
+                            hashify::fnc_map!(value.as_bytes(),
+                                "X-LIC-LOCATION" => {
+                                    tz_lic = Tz::from_str(
+                                        id.strip_prefix("SystemV/").unwrap_or(id.as_str()),
+                                    )
+                                    .ok();
+                                },
+                                "X-MICROSOFT-CDO-TZID" => {
+                                    tz_cdo_id = Tz::from_ms_cdo_zone_id(id.as_str());
+                                },
+                                _ => {}
+                            );
+                        }
+                        _ => (),
+                    }
+                }
+
+                tz_name.zip(tz_id.or(tz_lic).or(tz_cdo_id))
+            }
+        }
+
+        impl Entry {
+            pub fn tz_id(&self) -> Option<&str> {
+                self.parameters(&ICalendarParameterName::Tzid)
+                    .find_map(|v| v.as_text())
+            }
+        }
+    };
 }
 
-impl ICalendarEntry {
-    pub fn tz_id(&self) -> Option<&str> {
-        self.parameters(&ICalendarParameterName::Tzid)
-            .find_map(|v| v.as_text())
-    }
-}
+crate::common::iana::for_both_families!(icalendar, impl_timezone_accessors);
 
 const TZ_MIN_YEAR: i32 = 1900;
 const TZ_MAX_FUTURE_YEARS: i32 = 100;

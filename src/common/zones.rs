@@ -10,7 +10,7 @@
 //! Every IANA zone known to the library has a fixed numeric identifier. These
 //! identifiers are persisted (see [`super::timezone::Tz::as_id`]) so they must
 //! never be renumbered: new zones may only be appended at the end of
-//! [`IANA_TZ_NAMES`], which is otherwise sorted by bytes so names can be found
+//! `IANA_TZ_NAMES`, which is otherwise sorted by bytes so names can be found
 //! by binary search.
 
 use jiff::tz::TimeZone;

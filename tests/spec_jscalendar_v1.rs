@@ -11,7 +11,7 @@
 //! "1.0"" (draft-ietf-calext-jscalendarbis-22, Section 3.1.2), and Appendix
 //! A.2 names the 2.0 replacements for the 1.0 properties.
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{common::timezone::Tz, icalendar::ICalendar, jscalendar::JSCalendar};
 use serde_json::{Value, json};

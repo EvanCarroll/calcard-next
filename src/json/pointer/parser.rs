@@ -38,11 +38,24 @@ impl<P: Property> JsonPointer<P> {
         while let Some((pos, &ch)) = iter.next() {
             match (ch, &state.token) {
                 (b'0'..=b'9', TokenType::Unknown | TokenType::Number) => {
-                    state.num = state
+                    match state
                         .num
-                        .saturating_mul(10)
-                        .saturating_add((ch - b'0') as u64);
-                    state.token = TokenType::Number;
+                        .checked_mul(10)
+                        .and_then(|num| num.checked_add((ch - b'0') as u64))
+                    {
+                        Some(num) => {
+                            state.num = num;
+                            state.token = TokenType::Number;
+                        }
+                        // Digits that are no number a `u64` holds are a key.
+                        None => {
+                            state.buf.extend_from_slice(
+                                value.get(state.start_pos..=pos).unwrap_or_default(),
+                            );
+                            state.num = 0;
+                            state.token = TokenType::String;
+                        }
+                    }
                 }
                 (b'*', TokenType::Unknown) => {
                     state.token = TokenType::Wildcard;
@@ -188,6 +201,27 @@ mod tests {
                 TestProp::Id(s) => Cow::Owned(s.clone()),
             }
         }
+    }
+
+    #[test]
+    fn digits_beyond_u64_are_a_key() {
+        for pointer in [
+            "a/18446744073709551616",
+            "a/99999999999999999999999/b",
+            "184467440737095516150",
+        ] {
+            let parsed = JsonPointer::<Null>::parse(pointer);
+            assert_eq!(parsed.to_string(), pointer);
+            assert!(
+                parsed
+                    .iter()
+                    .all(|item| matches!(item, JsonPointerItem::Key(_)))
+            );
+        }
+        assert_eq!(
+            JsonPointer::<Null>::parse("a/18446744073709551615").last(),
+            Some(&JsonPointerItem::Number(u64::MAX))
+        );
     }
 
     #[test]

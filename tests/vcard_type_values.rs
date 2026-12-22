@@ -7,7 +7,7 @@
 //! vCard TYPE values convert to JSContact only where RFC 9555, Section
 //! 2.3.22 maps them; the rest are kept as vCard parameters (Section 2.15.2).
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{jscontact::JSContact, vcard::VCard};
 use serde_json::Value;
@@ -52,7 +52,7 @@ fn vcard_3_types_are_not_contexts() {
 #[test]
 fn kept_types_are_written_back() {
     let (_, contact) = convert(V3);
-    let vcf = contact.into_vcard().unwrap().to_string();
+    let vcf = contact.into_vcard().to_string();
     let line = |name: &str| {
         vcf.lines()
             .find(|line| line.starts_with(name))

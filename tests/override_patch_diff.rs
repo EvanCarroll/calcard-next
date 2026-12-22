@@ -10,7 +10,7 @@
 //! (draft-ietf-calext-jscalendar-icalendar, Section 2.1.2): changed and added
 //! properties are set, removed ones are `null`, and equal ones are left out.
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{icalendar::ICalendar, jscalendar::JSCalendar};
 use serde_json::json;

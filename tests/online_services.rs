@@ -4,7 +4,7 @@
 //! (stalwartlabs/stalwart#2884), where a service with a `user` and no `uri` was
 //! written with an empty value and dropped when read back.
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{jscontact::JSContact, vcard::VCard};
 use serde_json::{Value, json};
@@ -28,7 +28,6 @@ fn to_vcard(jscontact: &str) -> VCard {
     JSContact::<String, String>::parse(jscontact)
         .expect("parses")
         .into_vcard()
-        .expect("converts")
 }
 
 fn to_json(vcard: VCard) -> Value {
@@ -137,8 +136,7 @@ fn text_value_converts_to_user() {
 
     let vcard = JSContact::<String, String>::parse(&json.to_string())
         .unwrap()
-        .into_vcard()
-        .unwrap();
+        .into_vcard();
     let lines = social_lines(&vcard);
     assert_eq!(lines.len(), 2);
     assert!(lines[0].ends_with(":https://example.com/@foo"), "{lines:?}");
@@ -177,8 +175,7 @@ fn text_value_keeps_a_conflicting_username() {
 
     let vcard = JSContact::<String, String>::parse(&json.to_string())
         .unwrap()
-        .into_vcard()
-        .unwrap();
+        .into_vcard();
     let lines = social_lines(&vcard);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("USERNAME=other"), "{lines:?}");

@@ -6,22 +6,30 @@
 
 use super::*;
 use crate::{
-    Entry, Parser, StopChar, Token,
+    Entry, Parser, StopChar, Token, TokenMode,
     common::{
-        CalendarScale, Encoding, PartialDateTime,
-        parser::{Boolean, Integer, parse_digits, parse_small_digits},
+        Encoding, PartialDateTime,
+        parser::{Boolean, Integer, LegacyEncoding, parse_digits},
     },
     diagnostic::DiagnosticKind,
     icalendar::{ICalendarDay, ICalendarWeekday},
 };
-use std::{borrow::Cow, iter::Peekable, slice::Iter};
+use std::{iter::Peekable, slice::Iter};
 
 struct Params {
     params: Vec<ICalendarParameter>,
     stop_char: StopChar,
     data_type: Option<IanaType<ICalendarValueType, String>>,
-    charset: Option<String>,
-    encoding: Option<Encoding>,
+    legacy: LegacyEncoding,
+}
+
+/// The value of a property whose values are IANA tokens: `value` of the
+/// token if it is registered, or else its text.
+fn iana_value<T: IanaParse>(token: Token<'_>, value: fn(T) -> ICalendarValue) -> ICalendarValue {
+    match T::parse(token.text.as_ref()) {
+        Some(parsed) => value(parsed),
+        None => ICalendarValue::Text(token.into_string()),
+    }
 }
 
 impl Parser<'_> {
@@ -40,7 +48,7 @@ impl Parser<'_> {
 
         loop {
             // Fetch property name
-            self.expect_iana_token();
+            self.mode = TokenMode::IANA_TOKEN;
             let token = match self.token() {
                 Some(token) => token,
                 None => break,
@@ -51,8 +59,7 @@ impl Parser<'_> {
                 params: Vec::new(),
                 stop_char: token.stop_char,
                 data_type: None,
-                encoding: None,
-                charset: None,
+                legacy: LegacyEncoding::default(),
             };
 
             // Parse parameters
@@ -62,18 +69,10 @@ impl Parser<'_> {
                     self.ical_parameters(&mut params);
                 }
                 StopChar::Colon => {}
-                StopChar::Lf => {
-                    // Invalid line
-                    if name.is_empty() {
-                        continue;
-                    } else if !self.strict {
-                        let name = Token::new(name).into_string();
-                        self.note(line_start, &name, DiagnosticKind::Skipped);
-                        continue;
-                    } else {
-                        return Entry::InvalidLine(Token::new(name).into_string());
-                    }
-                }
+                StopChar::Lf => match self.line_without_value(line_start, name) {
+                    Some(invalid) => return invalid,
+                    None => continue,
+                },
                 _ => {}
             }
 
@@ -86,7 +85,7 @@ impl Parser<'_> {
             let name = match ICalendarProperty::parse(name.as_ref()) {
                 Some(ICalendarProperty::Begin) => {
                     if params.stop_char == StopChar::Colon {
-                        self.expect_single_value();
+                        self.mode = TokenMode::SINGLE_VALUE;
                         if let Some(token) = self.token() {
                             let component_type = ICalendarComponentType::parse(token.text.as_ref())
                                 .unwrap_or_else(|| {
@@ -122,7 +121,7 @@ impl Parser<'_> {
                 }
                 Some(ICalendarProperty::End) => {
                     if params.stop_char == StopChar::Colon {
-                        self.expect_single_value();
+                        self.mode = TokenMode::SINGLE_VALUE;
                         if let Some(token) = self.token() {
                             let component_type = ICalendarComponentType::parse(token.text.as_ref())
                                 .unwrap_or_else(|| {
@@ -207,23 +206,23 @@ impl Parser<'_> {
 
                 match multi_value {
                     ValueSeparator::None => {
-                        self.expect_single_value();
+                        self.mode = TokenMode::SINGLE_VALUE;
                     }
                     ValueSeparator::Comma => {
-                        self.expect_multi_value_comma();
+                        self.mode = TokenMode::COMMA_VALUES;
                     }
                     ValueSeparator::Semicolon => {
-                        self.expect_multi_value_semicolon();
+                        self.mode = TokenMode::SEMICOLON_VALUES;
                     }
                 }
 
                 // Decode
-                match params.encoding {
+                match params.legacy.encoding {
                     Some(Encoding::Base64) if multi_value != ValueSeparator::None => {
-                        self.expect_single_value();
+                        self.mode = TokenMode::SINGLE_VALUE;
                     }
                     Some(Encoding::QuotedPrintable) => {
-                        self.unfold_qp = true;
+                        self.mode.unfold_qp = true;
                     }
                     _ => {}
                 }
@@ -260,39 +259,12 @@ impl Parser<'_> {
                         }
 
                         // Decode binary parts
-                        if let Some(encoding) = params.encoding {
-                            let (bytes, default_encoding) = match encoding {
-                                Encoding::Base64 => {
-                                    (encodify::base64::LENIENT.decode(&token.text).ok(), None)
-                                }
-                                Encoding::QuotedPrintable => (
-                                    encodify::qp::BODY
-                                        .decode(&token.text)
-                                        .ok()
-                                        .map(Cow::into_owned),
-                                    "iso-8859-1".into(),
-                                ),
-                            };
-                            if let Some(bytes) = bytes {
-                                if let Some(decoded) = params
-                                    .charset
-                                    .as_deref()
-                                    .or(default_encoding)
-                                    .and_then(|charset| {
-                                        crate::common::charset::decode(charset.as_bytes(), &bytes)
-                                    })
-                                {
-                                    token.text = Cow::Owned(decoded.into_bytes());
-                                } else if std::str::from_utf8(&bytes).is_ok() {
-                                    token.text = Cow::Owned(bytes);
-                                } else {
-                                    entry.values.push(ICalendarValue::Binary(bytes));
-                                    if eol {
-                                        break;
-                                    } else {
-                                        continue;
-                                    }
-                                }
+                        if let Some(bytes) = params.legacy.decode(&mut token) {
+                            entry.values.push(ICalendarValue::Binary(bytes));
+                            if eol {
+                                break;
+                            } else {
+                                continue;
                             }
                         }
 
@@ -381,66 +353,36 @@ impl Parser<'_> {
 
                                 entry.values.push(value);
                             }
-                            ValueType::CalendarScale => {
-                                entry.values.push(match IanaType::from(token) {
-                                    IanaType::Iana(value) => ICalendarValue::CalendarScale(value),
-                                    IanaType::Other(value) => ICalendarValue::Text(value),
-                                });
-                            }
+                            ValueType::CalendarScale => entry
+                                .values
+                                .push(iana_value(token, ICalendarValue::CalendarScale)),
                             ValueType::Method => {
-                                entry.values.push(match IanaType::from(token) {
-                                    IanaType::Iana(value) => ICalendarValue::Method(value),
-                                    IanaType::Other(value) => ICalendarValue::Text(value),
-                                });
+                                entry.values.push(iana_value(token, ICalendarValue::Method))
                             }
-                            ValueType::Classification => {
-                                entry.values.push(match IanaType::from(token) {
-                                    IanaType::Iana(value) => ICalendarValue::Classification(value),
-                                    IanaType::Other(value) => ICalendarValue::Text(value),
-                                });
-                            }
+                            ValueType::Classification => entry
+                                .values
+                                .push(iana_value(token, ICalendarValue::Classification)),
                             ValueType::Status => {
-                                entry.values.push(match IanaType::from(token) {
-                                    IanaType::Iana(value) => ICalendarValue::Status(value),
-                                    IanaType::Other(value) => ICalendarValue::Text(value),
-                                });
+                                entry.values.push(iana_value(token, ICalendarValue::Status))
                             }
-                            ValueType::Transparency => {
-                                entry.values.push(match IanaType::from(token) {
-                                    IanaType::Iana(value) => ICalendarValue::Transparency(value),
-                                    IanaType::Other(value) => ICalendarValue::Text(value),
-                                });
-                            }
+                            ValueType::Transparency => entry
+                                .values
+                                .push(iana_value(token, ICalendarValue::Transparency)),
                             ValueType::Action => {
-                                entry.values.push(match IanaType::from(token) {
-                                    IanaType::Iana(value) => ICalendarValue::Action(value),
-                                    IanaType::Other(value) => ICalendarValue::Text(value),
-                                });
+                                entry.values.push(iana_value(token, ICalendarValue::Action))
                             }
-                            ValueType::BusyType => {
-                                entry.values.push(match IanaType::from(token) {
-                                    IanaType::Iana(value) => ICalendarValue::BusyType(value),
-                                    IanaType::Other(value) => ICalendarValue::Text(value),
-                                });
-                            }
-                            ValueType::ParticipantType => {
-                                entry.values.push(match IanaType::from(token) {
-                                    IanaType::Iana(value) => ICalendarValue::ParticipantType(value),
-                                    IanaType::Other(value) => ICalendarValue::Text(value),
-                                });
-                            }
-                            ValueType::ResourceType => {
-                                entry.values.push(match IanaType::from(token) {
-                                    IanaType::Iana(value) => ICalendarValue::ResourceType(value),
-                                    IanaType::Other(value) => ICalendarValue::Text(value),
-                                });
-                            }
-                            ValueType::Proximity => {
-                                entry.values.push(match IanaType::from(token) {
-                                    IanaType::Iana(value) => ICalendarValue::Proximity(value),
-                                    IanaType::Other(value) => ICalendarValue::Text(value),
-                                });
-                            }
+                            ValueType::BusyType => entry
+                                .values
+                                .push(iana_value(token, ICalendarValue::BusyType)),
+                            ValueType::ParticipantType => entry
+                                .values
+                                .push(iana_value(token, ICalendarValue::ParticipantType)),
+                            ValueType::ResourceType => entry
+                                .values
+                                .push(iana_value(token, ICalendarValue::ResourceType)),
+                            ValueType::Proximity => entry
+                                .values
+                                .push(iana_value(token, ICalendarValue::Proximity)),
                         }
 
                         if eol {
@@ -493,55 +435,19 @@ impl Parser<'_> {
 
     fn ical_parameters(&mut self, params: &mut Params) {
         while params.stop_char == StopChar::Semicolon {
-            self.expect_iana_token();
-            let token = match self.token() {
-                Some(token) => token,
-                None => {
-                    params.stop_char = StopChar::Lf;
-                    break;
-                }
+            let Some(param_name) = self.parameter(&mut params.stop_char) else {
+                break;
             };
 
-            // Obtain parameter values
-            let param_name = token.text;
-            params.stop_char = token.stop_char;
-            if !matches!(
-                params.stop_char,
-                StopChar::Lf | StopChar::Colon | StopChar::Semicolon
-            ) {
-                if params.stop_char != StopChar::Equal {
-                    params.stop_char = self.seek_param_value_or_eol();
-                }
-                if params.stop_char == StopChar::Equal {
-                    self.expect_param_value();
-                    while !matches!(
-                        params.stop_char,
-                        StopChar::Lf | StopChar::Colon | StopChar::Semicolon
-                    ) {
-                        match self.token() {
-                            Some(token) => {
-                                params.stop_char = token.stop_char;
-                                self.token_buf.push(token);
-                            }
-                            None => {
-                                params.stop_char = StopChar::Lf;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-
-            let param_values = &mut params.params;
-            if let Some(param_name) = ICalendarParameterName::try_parse(param_name.as_ref()) {
+            if let Some(name) = ICalendarParameterName::try_parse(param_name.as_ref()) {
                 if self.token_buf.is_empty() {
-                    param_values.push(ICalendarParameter::new(
-                        param_name.clone(),
-                        ICalendarParameterValue::Null,
-                    ));
+                    params
+                        .params
+                        .push(ICalendarParameter::new(name, ICalendarParameterValue::Null));
+                    continue;
                 }
                 for token in self.token_buf.drain(..) {
-                    match &param_name {
+                    let value: ICalendarParameterValue = match &name {
                         ICalendarParameterName::Altrep
                         | ICalendarParameterName::DelegatedFrom
                         | ICalendarParameterName::DelegatedTo
@@ -549,156 +455,105 @@ impl Parser<'_> {
                         | ICalendarParameterName::Member
                         | ICalendarParameterName::SentBy
                         | ICalendarParameterName::Schema => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                ICalendarParameterValue::Uri(Uri::from(token)),
-                            ));
+                            ICalendarParameterValue::Uri(Uri::from(token))
                         }
                         ICalendarParameterName::Rsvp | ICalendarParameterName::Derived => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<Boolean, String>::from(token),
-                            ));
+                            IanaType::<Boolean, String>::from(token).into()
                         }
                         ICalendarParameterName::Range => {
-                            if token.text.as_ref().eq_ignore_ascii_case(b"THISANDFUTURE") {
-                                param_values.push(ICalendarParameter::new(
-                                    param_name.clone(),
-                                    ICalendarParameterValue::Bool(true),
-                                ));
+                            if !token.text.as_ref().eq_ignore_ascii_case(b"THISANDFUTURE") {
+                                continue;
                             }
+                            ICalendarParameterValue::Bool(true)
                         }
                         ICalendarParameterName::Size | ICalendarParameterName::Order => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<Integer, String>::from(token),
-                            ));
+                            IanaType::<Integer, String>::from(token).into()
                         }
                         ICalendarParameterName::Gap => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<ICalendarDuration, String>::from(token),
-                            ));
+                            IanaType::<ICalendarDuration, String>::from(token).into()
                         }
                         ICalendarParameterName::Cutype => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<ICalendarUserTypes, String>::from(token),
-                            ));
+                            IanaType::<ICalendarUserTypes, String>::from(token).into()
                         }
                         ICalendarParameterName::Fbtype => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<ICalendarFreeBusyType, String>::from(token),
-                            ));
+                            IanaType::<ICalendarFreeBusyType, String>::from(token).into()
                         }
                         ICalendarParameterName::Partstat => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<ICalendarParticipationStatus, String>::from(token),
-                            ));
+                            IanaType::<ICalendarParticipationStatus, String>::from(token).into()
                         }
                         ICalendarParameterName::Related => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<ICalendarRelated, String>::from(token),
-                            ));
+                            IanaType::<ICalendarRelated, String>::from(token).into()
                         }
                         ICalendarParameterName::Reltype => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<ICalendarRelationshipType, String>::from(token),
-                            ));
+                            IanaType::<ICalendarRelationshipType, String>::from(token).into()
                         }
                         ICalendarParameterName::Role => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<ICalendarParticipationRole, String>::from(token),
-                            ));
+                            IanaType::<ICalendarParticipationRole, String>::from(token).into()
                         }
                         ICalendarParameterName::ScheduleAgent => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<ICalendarScheduleAgentValue, String>::from(token),
-                            ));
+                            IanaType::<ICalendarScheduleAgentValue, String>::from(token).into()
                         }
                         ICalendarParameterName::ScheduleForceSend => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<ICalendarScheduleForceSendValue, String>::from(token),
-                            ));
+                            IanaType::<ICalendarScheduleForceSendValue, String>::from(token).into()
                         }
                         ICalendarParameterName::Value => {
                             params.data_type = Some(token.into());
+                            continue;
                         }
                         ICalendarParameterName::Display => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<ICalendarDisplayType, String>::from(token),
-                            ));
+                            IanaType::<ICalendarDisplayType, String>::from(token).into()
                         }
                         ICalendarParameterName::Feature => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<ICalendarFeatureType, String>::from(token),
-                            ));
+                            IanaType::<ICalendarFeatureType, String>::from(token).into()
                         }
                         ICalendarParameterName::Linkrel => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                IanaType::<LinkRelation, String>::from(token),
-                            ));
+                            IanaType::<LinkRelation, String>::from(token).into()
                         }
-                        _ => {
-                            param_values.push(ICalendarParameter::new(
-                                param_name.clone(),
-                                ICalendarParameterValue::Text(token.into_string()),
-                            ));
-                        }
-                    }
+                        _ => ICalendarParameterValue::Text(token.into_string()),
+                    };
+                    params
+                        .params
+                        .push(ICalendarParameter::new(name.clone(), value));
                 }
-            } else if !param_name.is_empty() {
-                match param_name.first() {
-                    Some(b'c' | b'C') if param_name.as_ref().eq_ignore_ascii_case(b"charset") => {
-                        for token in self.token_buf.drain(..) {
-                            params.charset = token.into_string().into();
-                        }
-                    }
-                    Some(b'e' | b'E') if param_name.as_ref().eq_ignore_ascii_case(b"encoding") => {
-                        for token in self.token_buf.drain(..) {
-                            params.encoding = Encoding::parse(token.text.as_ref());
-                        }
-                    }
-                    _ => {
-                        if params.encoding.is_none() && param_name.eq_ignore_ascii_case(b"base64") {
-                            params.encoding = Some(Encoding::Base64);
-                        } else {
-                            let name =
-                                ICalendarParameterName::Other(Token::new(param_name).into_string())
-                                    .clone();
-
-                            if !self.token_buf.is_empty() {
-                                param_values.extend(self.token_buf.drain(..).map(|token| {
-                                    ICalendarParameter::new(
-                                        name.clone(),
-                                        ICalendarParameterValue::Text(token.into_string()),
-                                    )
-                                }));
-                            } else {
-                                param_values.push(ICalendarParameter::new(
-                                    name,
-                                    ICalendarParameterValue::Null,
-                                ));
-                            }
-                        }
-                    }
+            } else if !param_name.is_empty()
+                && !self.legacy_parameter(&param_name, &mut params.legacy)
+            {
+                let name = ICalendarParameterName::Other(Token::new(param_name).into_string());
+                if self.token_buf.is_empty() {
+                    params
+                        .params
+                        .push(ICalendarParameter::new(name, ICalendarParameterValue::Null));
+                } else {
+                    params.params.extend(self.token_buf.drain(..).map(|token| {
+                        ICalendarParameter::new(
+                            name.clone(),
+                            ICalendarParameterValue::Text(token.into_string()),
+                        )
+                    }));
                 }
             }
         }
     }
 
+    /// Reads the values of one recurrence rule part, up to the next `;`.
+    /// A value that does not parse, or that `set` does not accept, makes the
+    /// rule invalid.
+    fn rrule_part<T: IanaParse + 'static>(
+        &mut self,
+        last_stop_char: &mut StopChar,
+        is_valid: &mut bool,
+        mut set: impl FnMut(T) -> bool,
+    ) {
+        while let Some(value) = self.parse_value_until_lf::<T>(StopChar::Semicolon, last_stop_char)
+        {
+            if !value.is_some_and(&mut set) {
+                *is_valid = false;
+            }
+        }
+    }
+
     pub(crate) fn rrule(&mut self) -> Result<ICalendarRecurrenceRule, String> {
-        self.expect_rrule_value();
+        self.mode = TokenMode::RRULE_VALUE;
 
         let mut last_stop_char = StopChar::Equal;
         let mut is_valid = true;
@@ -736,151 +591,82 @@ impl Parser<'_> {
                 }
             }
 
+            let last = &mut last_stop_char;
+            let valid = &mut is_valid;
             hashify::fnc_map_ignore_case!(token.text.as_ref(),
-                b"FREQ" => {
-                    while let Some(value) = self.parse_value_until_lf(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.freq = value;
-                            has_freq = true;
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"UNTIL" => {
-                    while let Some(value) = self.parse_value_until_lf::<ICalendarDateOrTime>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.until = Some(value.0);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"COUNT" => {
-                    while let Some(value) = self.parse_value_until_lf::<Integer>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            let count = value.0.unsigned_abs() as u32;
-                            if count > 0 {
-                                rrule.count = Some(count);
-                            }
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"INTERVAL" => {
-                    while let Some(value) = self.parse_value_until_lf::<Integer>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            let interval = value.0.unsigned_abs() as u16;
-                            if interval > 0 {
-                                rrule.interval = Some(interval);
-                            }
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"BYSECOND" => {
-                    while let Some(value) = self.parse_value_until_lf::<Integer>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.bysecond.push(value.0.unsigned_abs() as u8);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"BYMINUTE" => {
-                    while let Some(value) = self.parse_value_until_lf::<Integer>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.byminute.push(value.0.unsigned_abs() as u8);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"BYHOUR" => {
-                    while let Some(value) = self.parse_value_until_lf::<Integer>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.byhour.push(value.0.unsigned_abs() as u8);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"BYDAY" => {
-                    while let Some(value) = self.parse_value_until_lf::<ICalendarDay>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.byday.push(value);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"BYMONTHDAY" => {
-                    while let Some(value) = self.parse_value_until_lf::<Integer>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.bymonthday.push(value.0 as i8);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"BYYEARDAY" => {
-                    while let Some(value) = self.parse_value_until_lf::<Integer>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.byyearday.push(value.0 as i16);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"BYWEEKNO" => {
-                    while let Some(value) = self.parse_value_until_lf::<Integer>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.byweekno.push(value.0 as i8);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"BYMONTH" => {
-                    while let Some(value) = self.parse_value_until_lf::<ICalendarMonth>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.bymonth.push(value);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"BYSETPOS" => {
-                    while let Some(value) = self.parse_value_until_lf::<Integer>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.bysetpos.push(value.0 as i32);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"WKST" => {
-                    while let Some(value) = self.parse_value_until_lf::<ICalendarWeekday>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.wkst = Some(value);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"RSCALE" => {
-                    while let Some(value) = self.parse_value_until_lf::<CalendarScale>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.rscale = Some(value);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
-                b"SKIP" => {
-                    while let Some(value) = self.parse_value_until_lf::<ICalendarSkip>(StopChar::Semicolon, &mut last_stop_char) {                        if let Some(value)= value {
-                            rrule.skip = Some(value);
-                        } else if !self.strict {
-                            is_valid = false;
-                        }
-                    }
-                },
+                b"FREQ" => self.rrule_part(last, valid, |value| {
+                    rrule.freq = value;
+                    has_freq = true;
+                    true
+                }),
+                b"UNTIL" => self.rrule_part(last, valid, |value: ICalendarDateOrTime| {
+                    rrule.until = Some(value.0);
+                    true
+                }),
+                // A count or interval of zero is taken as absent.
+                b"COUNT" => self.rrule_part(last, valid, |value: Integer| {
+                    u32::try_from(value.0)
+                        .map(|count| rrule.count = Some(count).filter(|&count| count > 0))
+                        .is_ok()
+                }),
+                b"INTERVAL" => self.rrule_part(last, valid, |value: Integer| {
+                    u16::try_from(value.0)
+                        .map(|interval| {
+                            rrule.interval = Some(interval).filter(|&interval| interval > 0)
+                        })
+                        .is_ok()
+                }),
+                b"BYSECOND" => self.rrule_part(last, valid, |value: Integer| {
+                    push_in_range(&mut rrule.bysecond, value)
+                }),
+                b"BYMINUTE" => self.rrule_part(last, valid, |value: Integer| {
+                    push_in_range(&mut rrule.byminute, value)
+                }),
+                b"BYHOUR" => self.rrule_part(last, valid, |value: Integer| {
+                    push_in_range(&mut rrule.byhour, value)
+                }),
+                b"BYDAY" => self.rrule_part(last, valid, |value| {
+                    rrule.byday.push(value);
+                    true
+                }),
+                b"BYMONTHDAY" => self.rrule_part(last, valid, |value: Integer| {
+                    push_in_range(&mut rrule.bymonthday, value)
+                }),
+                b"BYYEARDAY" => self.rrule_part(last, valid, |value: Integer| {
+                    push_in_range(&mut rrule.byyearday, value)
+                }),
+                b"BYWEEKNO" => self.rrule_part(last, valid, |value: Integer| {
+                    push_in_range(&mut rrule.byweekno, value)
+                }),
+                b"BYMONTH" => self.rrule_part(last, valid, |value| {
+                    rrule.bymonth.push(value);
+                    true
+                }),
+                b"BYSETPOS" => self.rrule_part(last, valid, |value: Integer| {
+                    push_in_range(&mut rrule.bysetpos, value)
+                }),
+                b"WKST" => self.rrule_part(last, valid, |value| {
+                    rrule.wkst = Some(value);
+                    true
+                }),
+                b"RSCALE" => self.rrule_part(last, valid, |value| {
+                    rrule.rscale = Some(value);
+                    true
+                }),
+                b"SKIP" => self.rrule_part(last, valid, |value| {
+                    rrule.skip = Some(value);
+                    true
+                }),
                 _ => {
                     if !self.strict {
                         // Ignore unknown tokens
-                        while let Some(token) = self.token_until_lf(&mut last_stop_char) {                            if token.stop_char == StopChar::Semicolon{
+                        while let Some(token) = self.token_until_lf(last) {
+                            if token.stop_char == StopChar::Semicolon {
                                 break;
                             }
                         }
                     } else {
-                        is_valid = false;
+                        *valid = false;
                     }
                 }
             );
@@ -916,6 +702,18 @@ impl Parser<'_> {
     }
 }
 
+/// Adds `value` to a recurrence rule part, if it fits the type of the
+/// part: a value that does not is not turned into another number.
+fn push_in_range<T: TryFrom<i64>>(values: &mut Vec<T>, value: Integer) -> bool {
+    match T::try_from(value.0) {
+        Ok(value) => {
+            values.push(value);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 impl Token<'_> {
     pub(crate) fn into_ical_date(self) -> std::result::Result<PartialDateTime, String> {
         let mut dt = PartialDateTime::default();
@@ -939,14 +737,14 @@ impl Token<'_> {
 impl PartialDateTime {
     pub fn parse_ical_date(&mut self, iter: &mut Peekable<Iter<'_, u8>>) -> bool {
         parse_digits(iter, &mut self.year, 4, false)
-            && parse_small_digits(iter, &mut self.month, 2, false)
-            && parse_small_digits(iter, &mut self.day, 2, false)
+            && parse_digits(iter, &mut self.month, 2, false)
+            && parse_digits(iter, &mut self.day, 2, false)
     }
 
     pub fn parse_ical_time(&mut self, iter: &mut Peekable<Iter<'_, u8>>) -> bool {
-        if parse_small_digits(iter, &mut self.hour, 2, false)
-            && parse_small_digits(iter, &mut self.minute, 2, false)
-            && parse_small_digits(iter, &mut self.second, 2, false)
+        if parse_digits(iter, &mut self.hour, 2, false)
+            && parse_digits(iter, &mut self.minute, 2, false)
+            && parse_digits(iter, &mut self.second, 2, false)
         {
             self.parse_zone(iter);
             true
@@ -1001,7 +799,7 @@ impl IanaParse for ICalendarMonth {
                     is_leap = true;
                 }
                 b'0'..=b'9' => {
-                    num = num.saturating_mul(10).saturating_add((*ch - b'0') as i8);
+                    num = num.checked_mul(10)?.checked_add((*ch - b'0') as i8)?;
                 }
                 _ => {
                     if !ch.is_ascii_whitespace() {

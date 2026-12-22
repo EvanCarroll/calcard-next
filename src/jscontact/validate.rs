@@ -7,7 +7,7 @@
 //! The positions of typed JSContact objects (RFC 9553), for checking `@type`
 //! (Section 1.3.4).
 
-use crate::json::{JsonPointer, Key};
+use crate::json::{JsonPointer, Key, Value};
 use crate::{
     common::jstype::{self, Slot, TypeSchema, Typed},
     error::TypeError,
@@ -91,16 +91,47 @@ impl<I: JSContactId, B: JSContactId> TypeSchema for ContactSchema<I, B> {
     }
 }
 
-impl<I: JSContactId, B: JSContactId> JSContact<'_, I, B> {
-    /// Checks that the `@type` of each object fits its position (RFC 9553,
-    /// Section 1.3.4): the Card must have `"@type": "Card"`, and an object
-    /// that sets `@type` elsewhere must name a type its property allows, as
-    /// `"OnlineService"` in `onlineServices`. Objects in `localizations` are
-    /// checked at the position their pointer sets. The other properties of
-    /// each type are not checked.
-    ///
-    /// [`JSContact::parse`] and [`JSContact::into_vcard`] run this check.
-    pub fn validate(&self) -> Result<(), TypeError> {
-        jstype::validate::<ContactSchema<I, B>>(&self.0)
+impl<'x, I: JSContactId, B: JSContactId> JSContact<'x, I, B> {
+    /// Makes a Card of a value, if the `@type` of each object fits its
+    /// position (RFC 9553, Section 1.3.4): the Card must have `"@type":
+    /// "Card"`, and an object that sets `@type` elsewhere must name a type
+    /// its property allows, as `"OnlineService"` in `onlineServices`.
+    /// Objects in `localizations` are checked at the position their pointer
+    /// sets. The other properties of each type are not checked.
+    pub fn new(
+        value: Value<'x, JSContactProperty<I>, JSContactValue<I, B>>,
+    ) -> Result<Self, TypeError> {
+        jstype::validate::<ContactSchema<I, B>>(&value)?;
+        Ok(Self(value))
+    }
+
+    /// Makes a Card of a value that the conversion from vCard built.
+    pub(in crate::jscontact) fn new_unchecked(
+        value: Value<'x, JSContactProperty<I>, JSContactValue<I, B>>,
+    ) -> Self {
+        debug_assert!(jstype::validate::<ContactSchema<I, B>>(&value).is_ok());
+        Self(value)
+    }
+
+    /// The value of the Card.
+    pub fn as_value(&self) -> &Value<'x, JSContactProperty<I>, JSContactValue<I, B>> {
+        &self.0
+    }
+
+    /// The value of the Card.
+    pub fn into_inner(self) -> Value<'x, JSContactProperty<I>, JSContactValue<I, B>> {
+        self.0
+    }
+}
+
+impl<'x, I: JSContactId, B: JSContactId>
+    TryFrom<Value<'x, JSContactProperty<I>, JSContactValue<I, B>>> for JSContact<'x, I, B>
+{
+    type Error = TypeError;
+
+    fn try_from(
+        value: Value<'x, JSContactProperty<I>, JSContactValue<I, B>>,
+    ) -> Result<Self, Self::Error> {
+        Self::new(value)
     }
 }

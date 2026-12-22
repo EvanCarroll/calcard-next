@@ -4,255 +4,222 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+//! Writes iCalendar. The writer is generic over the views of
+//! the `view` module, which the native types and their archived forms
+//! both give, so the two are written by the same code.
+
+#[cfg(feature = "rkyv")]
 use super::{
-    ICalendar, ICalendarComponent, ICalendarDay, ICalendarDuration, ICalendarEntry,
-    ICalendarPeriod, ICalendarRecurrenceRule, ICalendarValueType,
+    ArchivedICalendar, ArchivedICalendarDay, ArchivedICalendarEntry, ArchivedICalendarMonth,
+    ArchivedICalendarRecurrenceRule,
 };
-use crate::{
-    common::{
-        CalendarScale, IanaString, PartialDateTime,
-        writer::{FoldingWriter, LineWriter, write_bytes, write_param_value, write_text},
-    },
-    icalendar::{
-        ICalendarMonth, ICalendarParameterName, ICalendarParameterValue, ICalendarValue, Uri,
-        ValueSeparator,
+use super::{
+    ICalendar, ICalendarDay, ICalendarDuration, ICalendarEntry, ICalendarMonth, ICalendarPeriod,
+    ICalendarRecurrenceRule, ICalendarValueType, Uri, ValueSeparator,
+    view::{
+        CalendarView, ComponentView, EntryView, ParamValueRef, ParamView, UriRef, ValueRef,
+        ValueView,
     },
 };
-use std::{
-    fmt::{Display, Write},
-    slice::Iter,
+use crate::common::{
+    CalendarScale, IanaString, PartialDateTime,
+    writer::{FoldingWriter, LineWriter, write_bytes, write_param_value, write_text},
 };
+use std::fmt::{Display, Write};
 
-impl ICalendar {
-    /// Writes the calendar, starting at its first component. Nothing is
-    /// written for an index in `component_ids` that has no component, for a
-    /// component listed below itself, or for a calendar without components.
-    pub fn write_to(&self, out: &mut impl Write) -> std::fmt::Result {
-        let mut component_iter: Iter<'_, u32> = [0].iter();
-        // The components being written, from the topmost one, each with the
-        // rest of its parent's children.
-        let mut component_stack: Vec<(&ICalendarComponent, Iter<'_, u32>)> = Vec::with_capacity(4);
-
-        loop {
-            if let Some(component_id) = component_iter.next() {
-                let Some(component) = self.components.get(*component_id as usize) else {
-                    continue;
-                };
-                // A component that contains itself would never end. The stack
-                // is as deep as the components are nested, which is shallow.
-                if component_stack
-                    .iter()
-                    .any(|(ancestor, _)| std::ptr::eq(*ancestor, component))
-                {
-                    continue;
-                }
-                write_boundary(out, "BEGIN:", component.component_type.as_str())?;
-
-                for entry in &component.entries {
-                    entry.write_to(out)?;
-                }
-
-                if !component.component_ids.is_empty() {
-                    component_stack.push((component, component_iter));
-                    component_iter = component.component_ids.iter();
-                } else {
-                    write_boundary(out, "END:", component.component_type.as_str())?;
-                }
-            } else if let Some((component, iter)) = component_stack.pop() {
-                write_boundary(out, "END:", component.component_type.as_str())?;
-                component_iter = iter;
-            } else {
-                break;
+macro_rules! impl_write_to {
+    ($calendar:ident, $entry:ident) => {
+        impl $calendar {
+            /// Writes the calendar, starting at its first component. Nothing is
+            /// written for an index in `component_ids` that has no component, for a
+            /// component listed below itself, for a `BEGIN` or `END` property
+            /// among a component's entries, or for a calendar without components.
+            pub fn write_to(&self, out: &mut impl Write) -> std::fmt::Result {
+                write_calendar(self, out)
             }
         }
 
-        Ok(())
-    }
+        impl $entry {
+            /// Writes the property as a content line.
+            pub fn write_to(&self, out: &mut impl Write) -> std::fmt::Result {
+                write_entry(self, out, true)
+            }
+
+            /// Writes the content line of the property up to and including the
+            /// `:`, without its value.
+            pub fn write_without_value(&self, out: &mut impl Write) -> std::fmt::Result {
+                write_entry(self, out, false)
+            }
+        }
+
+        impl Display for $calendar {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.write_to(f)
+            }
+        }
+    };
 }
 
-impl ICalendarEntry {
-    pub fn write_to(&self, out: &mut impl Write) -> std::fmt::Result {
-        let mut folded = FoldingWriter::new(out);
-        let out = &mut folded;
+impl_write_to!(ICalendar, ICalendarEntry);
+#[cfg(feature = "rkyv")]
+impl_write_to!(ArchivedICalendar, ArchivedICalendarEntry);
 
-        out.write_atomic(self.name.as_str())?;
+fn write_calendar<C: CalendarView>(calendar: &C, out: &mut impl Write) -> std::fmt::Result {
+    let components = calendar.components();
+    // The components being written, from the topmost one, each with those of
+    // its children that are still to be written.
+    let mut open: Vec<(&C::Component, _)> = Vec::with_capacity(4);
+    let mut next = components.first();
 
-        if matches!(self.values.first(), Some(ICalendarValue::Binary(_))) {
-            out.write_atomic(";ENCODING=BASE64")?;
-        }
-
-        let mut types = None;
-        let mut last_param: Option<&ICalendarParameterName> = None;
-
-        for param in &self.params {
-            if last_param.is_some_and(|last_param| last_param == &param.name) {
-                out.write_atomic(",")?;
+    loop {
+        if let Some(component) = next.take()
+            // A component that contains itself would never end. The stack is
+            // as deep as the components are nested, which is shallow.
+            && !open
+                .iter()
+                .any(|(ancestor, _)| std::ptr::eq(*ancestor, component))
+        {
+            write_boundary(out, "BEGIN:", component.type_name())?;
+            for entry in component.entries() {
+                if !entry.is_boundary() {
+                    write_entry(entry, out, true)?;
+                }
+            }
+            let children = component.component_ids();
+            if children.is_empty() {
+                write_boundary(out, "END:", component.type_name())?;
             } else {
-                out.write_atomic(";")?;
-                out.write_atomic(param.name.as_str())?;
-                if !matches!(param.value, ICalendarParameterValue::Null) {
-                    out.write_atomic("=")?;
-                }
-                last_param = Some(&param.name);
-            }
-
-            match &param.value {
-                ICalendarParameterValue::Text(v) => {
-                    write_param_value(out, v)?;
-                }
-                ICalendarParameterValue::Integer(i) => {
-                    write!(out, "{i}")?;
-                }
-                ICalendarParameterValue::Bool(v) => {
-                    let v = if !matches!(param.name, ICalendarParameterName::Range) {
-                        if *v { "TRUE" } else { "FALSE" }
-                    } else {
-                        "THISANDFUTURE"
-                    };
-                    out.write_atomic(v)?;
-                }
-                ICalendarParameterValue::Uri(uri) => {
-                    out.write_atomic("\"")?;
-                    write_uri(out, uri)?;
-                    out.write_atomic("\"")?;
-                }
-                ICalendarParameterValue::Cutype(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::Fbtype(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::Partstat(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::Related(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::Reltype(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::Role(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::ScheduleAgent(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::ScheduleForceSend(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::Value(v) => {
-                    types = Some(v);
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::Display(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::Feature(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::Duration(v) => {
-                    write!(out, "{v}")?;
-                }
-                ICalendarParameterValue::Linkrel(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                ICalendarParameterValue::Null => {
-                    last_param = None;
-                }
+                open.push((component, children.iter()));
             }
         }
 
-        out.write_atomic(":")?;
-
-        let (default_type, separator) = self.name.default_types();
-        let separator = if !matches!(separator, ValueSeparator::Comma) {
-            ";"
-        } else {
-            ","
+        let Some((component, children)) = open.last_mut() else {
+            break;
         };
-        let default_type = default_type.unwrap_ical();
+        if let Some(id) = children.next() {
+            // An index without a component is skipped.
+            next = components.get((*id).into() as usize);
+        } else {
+            write_boundary(out, "END:", component.type_name())?;
+            open.pop();
+        }
+    }
 
-        for (pos, value) in self.values.iter().enumerate() {
+    Ok(())
+}
+
+fn write_entry<E: EntryView>(
+    entry: &E,
+    out: &mut impl Write,
+    with_value: bool,
+) -> std::fmt::Result {
+    let mut folded = FoldingWriter::new(out);
+    let out = &mut folded;
+    let values = entry.values();
+
+    out.write_atomic(entry.name())?;
+
+    if values.first().is_some_and(ValueView::is_binary) {
+        out.write_atomic(";ENCODING=BASE64")?;
+    }
+
+    let mut types = None;
+    let mut last_param: Option<&<E::Param as ParamView>::Name> = None;
+
+    for param in entry.params() {
+        let name = param.name();
+        let value = param.value();
+
+        if last_param.is_some_and(|last_param| last_param == name) {
+            out.write_atomic(",")?;
+        } else {
+            out.write_atomic(";")?;
+            out.write_atomic(param.name_str())?;
+            if !matches!(value, ParamValueRef::Null) {
+                out.write_atomic("=")?;
+            }
+            last_param = Some(name);
+        }
+
+        match value {
+            ParamValueRef::Text(v) => write_param_value(out, v)?,
+            ParamValueRef::Integer(v) => write!(out, "{v}")?,
+            ParamValueRef::Bool(v) => {
+                // RANGE's only value is kept as `true`.
+                out.write_atomic(if *name == super::ICalendarParameterName::Range {
+                    "THISANDFUTURE"
+                } else if v {
+                    "TRUE"
+                } else {
+                    "FALSE"
+                })?;
+            }
+            ParamValueRef::Uri(v) => {
+                out.write_atomic("\"")?;
+                write_uri(out, v)?;
+                out.write_atomic("\"")?;
+            }
+            ParamValueRef::ValueType(v) => {
+                types = Some(v);
+                write_param_value(out, v.as_str())?;
+            }
+            ParamValueRef::Duration(v) => write!(out, "{v}")?,
+            ParamValueRef::Iana(v) => write_param_value(out, v)?,
+            ParamValueRef::Null => last_param = None,
+        }
+    }
+
+    out.write_atomic(":")?;
+
+    if with_value {
+        let (default_type, separator) = entry.default_types();
+        let separator = if matches!(separator, ValueSeparator::Comma) {
+            ","
+        } else {
+            ";"
+        };
+        let value_type = types.unwrap_or(default_type.unwrap_ical());
+
+        for (pos, value) in values.iter().enumerate() {
             if pos > 0 {
                 out.write_atomic(separator)?;
             }
 
-            let text = match value {
-                ICalendarValue::Binary(v) => {
-                    write_bytes(out, v)?;
-                    continue;
-                }
-                ICalendarValue::Boolean(v) => {
-                    out.write_atomic(if *v { "TRUE" } else { "FALSE" })?;
-                    continue;
-                }
-                ICalendarValue::Uri(v) => {
-                    write_uri(out, v)?;
-                    continue;
-                }
-                ICalendarValue::PartialDateTime(v) => {
-                    v.format_as_ical(out, types.unwrap_or(&default_type))?;
-                    continue;
-                }
-                ICalendarValue::Duration(v) => {
-                    write!(out, "{}", v)?;
-                    continue;
-                }
-                ICalendarValue::RecurrenceRule(v) => {
-                    write!(out, "{}", v)?;
-                    continue;
-                }
-                ICalendarValue::Period(v) => {
-                    write!(out, "{}", v)?;
-                    continue;
-                }
-                ICalendarValue::Float(v) => {
-                    write!(out, "{v}")?;
-                    continue;
-                }
-                ICalendarValue::Integer(v) => {
-                    write!(out, "{v}")?;
-                    continue;
-                }
-                ICalendarValue::Text(v) => {
-                    let escape =
-                        !matches!(types.unwrap_or(&default_type), ICalendarValueType::Recur);
+            match value.value() {
+                ValueRef::Binary(v) => write_bytes(out, v)?,
+                ValueRef::Boolean(v) => out.write_atomic(if v { "TRUE" } else { "FALSE" })?,
+                ValueRef::Uri(v) => write_uri(out, v)?,
+                ValueRef::PartialDateTime(v) => v.format_as_ical(out, &value_type)?,
+                ValueRef::Duration(v) => write!(out, "{v}")?,
+                ValueRef::RecurrenceRule(v) => write!(out, "{v}")?,
+                ValueRef::Period(v) => write!(out, "{v}")?,
+                ValueRef::Float(v) => write!(out, "{v}")?,
+                ValueRef::Integer(v) => write!(out, "{v}")?,
+                ValueRef::Text(v) => {
+                    let escape = !matches!(value_type, ICalendarValueType::Recur);
                     write_text(out, v, escape, escape)?;
-                    continue;
                 }
-                ICalendarValue::CalendarScale(v) => v.as_str(),
-                ICalendarValue::Method(v) => v.as_str(),
-                ICalendarValue::Classification(v) => v.as_str(),
-                ICalendarValue::Status(v) => v.as_str(),
-                ICalendarValue::Transparency(v) => v.as_str(),
-                ICalendarValue::Action(v) => v.as_str(),
-                ICalendarValue::BusyType(v) => v.as_str(),
-                ICalendarValue::ParticipantType(v) => v.as_str(),
-                ICalendarValue::ResourceType(v) => v.as_str(),
-                ICalendarValue::Proximity(v) => v.as_str(),
-            };
-
-            out.write_atomic(text)?;
+                ValueRef::Iana(v) => out.write_atomic(v)?,
+            }
         }
-
-        out.end_line()
     }
+
+    out.end_line()
 }
 
 /// Writes a URI as it is (RFC 5545, Section 3.3.13): `,` and `;` are not escaped.
 /// A backslash or line break, which a valid URI never contains, is still escaped
 /// so the content line stays intact.
-pub(crate) fn write_uri<W: Write>(out: &mut FoldingWriter<'_, W>, value: &Uri) -> std::fmt::Result {
+fn write_uri<W: Write>(out: &mut FoldingWriter<'_, W>, value: UriRef<'_>) -> std::fmt::Result {
     match value {
-        Uri::Data(v) => {
-            let media_type = v.content_type.as_deref().unwrap_or_default();
+        UriRef::Data { content_type, data } => {
             out.write_str("data:")?;
-            out.write_str(media_type)?;
+            out.write_str(content_type.unwrap_or_default())?;
             out.write_str(";")?;
             out.write_atomic("base64,")?;
-            write_bytes(out, &v.data)
+            write_bytes(out, data)
         }
-        Uri::Location(v) => write_text(out, v, false, false),
+        UriRef::Location(v) => write_text(out, v, false, false),
     }
 }
 
@@ -261,16 +228,6 @@ fn write_boundary(out: &mut impl Write, keyword: &str, name: &str) -> std::fmt::
     folded.write_atomic(keyword)?;
     folded.write_atomic(name)?;
     folded.end_line()
-}
-
-#[cfg(feature = "rkyv")]
-pub(crate) fn write_component_begin(out: &mut impl Write, name: &str) -> std::fmt::Result {
-    write_boundary(out, "BEGIN:", name)
-}
-
-#[cfg(feature = "rkyv")]
-pub(crate) fn write_component_end(out: &mut impl Write, name: &str) -> std::fmt::Result {
-    write_boundary(out, "END:", name)
 }
 
 impl Uri {
@@ -289,141 +246,96 @@ impl Uri {
     }
 }
 
-impl Display for ICalendarRecurrenceRule {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "FREQ={}", self.freq.as_str())?;
-        if let Some(until) = &self.until {
-            write!(f, ";UNTIL=")?;
-            until.format_as_ical(
-                f,
-                if until.has_date_and_time() {
-                    &ICalendarValueType::DateTime
+/// Writes `;NAME=a,b,c` if there are items.
+fn fmt_list<T: Display>(
+    f: &mut std::fmt::Formatter<'_>,
+    name: &str,
+    items: &[T],
+) -> std::fmt::Result {
+    for (pos, item) in items.iter().enumerate() {
+        f.write_str(if pos == 0 { name } else { "," })?;
+        write!(f, "{item}")?;
+    }
+    Ok(())
+}
+
+// The fields of the native types and of their archived forms have the same
+// names, and what is done with them here reads the same for both.
+macro_rules! impl_rule_display {
+    ($rule:ident, $day:ident, $month:ident) => {
+        impl Display for $rule {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "FREQ={}", self.freq.as_str())?;
+                if let Some(until) = self.until.as_ref() {
+                    f.write_str(";UNTIL=")?;
+                    until.format_as_ical(
+                        f,
+                        if until.has_date_and_time() {
+                            &ICalendarValueType::DateTime
+                        } else {
+                            &ICalendarValueType::Date
+                        },
+                    )?;
+                }
+                if let Some(count) = self.count.as_ref().filter(|count| **count > 0) {
+                    write!(f, ";COUNT={count}")?;
+                }
+                if let Some(interval) = self.interval.as_ref() {
+                    write!(f, ";INTERVAL={interval}")?;
+                }
+                fmt_list(f, ";BYSECOND=", self.bysecond.as_slice())?;
+                fmt_list(f, ";BYMINUTE=", self.byminute.as_slice())?;
+                fmt_list(f, ";BYHOUR=", self.byhour.as_slice())?;
+                fmt_list(f, ";BYDAY=", self.byday.as_slice())?;
+                fmt_list(f, ";BYMONTHDAY=", self.bymonthday.as_slice())?;
+                fmt_list(f, ";BYYEARDAY=", self.byyearday.as_slice())?;
+                fmt_list(f, ";BYWEEKNO=", self.byweekno.as_slice())?;
+                fmt_list(f, ";BYMONTH=", self.bymonth.as_slice())?;
+                fmt_list(f, ";BYSETPOS=", self.bysetpos.as_slice())?;
+                if let Some(wkst) = self.wkst.as_ref() {
+                    write!(f, ";WKST={}", wkst.as_str())?;
+                }
+                if let Some(rscale) = self.rscale.as_ref() {
+                    write!(f, ";RSCALE={}", rscale.as_str())?;
+                } else if self.skip.is_some() {
+                    write!(f, ";RSCALE={}", CalendarScale::Gregorian.as_str())?;
+                }
+                if let Some(skip) = self.skip.as_ref() {
+                    write!(f, ";SKIP={}", skip.as_str())?;
+                }
+
+                Ok(())
+            }
+        }
+
+        impl Display for $day {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                if let Some(ordwk) = self.ordwk.as_ref() {
+                    write!(f, "{ordwk}")?;
+                }
+                f.write_str(self.weekday.as_str())
+            }
+        }
+
+        impl Display for $month {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                if !self.is_leap() {
+                    write!(f, "{}", self.month())
                 } else {
-                    &ICalendarValueType::Date
-                },
-            )?;
-        }
-        if let Some(count) = self.count.filter(|c| *c > 0) {
-            write!(f, ";COUNT={}", count)?;
-        }
-        if let Some(interval) = self.interval {
-            write!(f, ";INTERVAL={}", interval)?;
-        }
-        if !self.bysecond.is_empty() {
-            write!(f, ";BYSECOND=")?;
-            for (pos, item) in self.bysecond.iter().enumerate() {
-                if pos > 0 {
-                    write!(f, ",")?;
+                    write!(f, "{}L", self.month())
                 }
-                write!(f, "{}", item)?;
             }
         }
-        if !self.byminute.is_empty() {
-            write!(f, ";BYMINUTE=")?;
-            for (pos, item) in self.byminute.iter().enumerate() {
-                if pos > 0 {
-                    write!(f, ",")?;
-                }
-                write!(f, "{}", item)?;
-            }
-        }
-        if !self.byhour.is_empty() {
-            write!(f, ";BYHOUR=")?;
-            for (pos, item) in self.byhour.iter().enumerate() {
-                if pos > 0 {
-                    write!(f, ",")?;
-                }
-                write!(f, "{}", item)?;
-            }
-        }
-        if !self.byday.is_empty() {
-            write!(f, ";BYDAY=")?;
-            for (pos, item) in self.byday.iter().enumerate() {
-                if pos > 0 {
-                    write!(f, ",")?;
-                }
-                write!(f, "{}", item)?;
-            }
-        }
-        if !self.bymonthday.is_empty() {
-            write!(f, ";BYMONTHDAY=")?;
-            for (pos, item) in self.bymonthday.iter().enumerate() {
-                if pos > 0 {
-                    write!(f, ",")?;
-                }
-                write!(f, "{}", item)?;
-            }
-        }
-        if !self.byyearday.is_empty() {
-            write!(f, ";BYYEARDAY=")?;
-            for (pos, item) in self.byyearday.iter().enumerate() {
-                if pos > 0 {
-                    write!(f, ",")?;
-                }
-                write!(f, "{}", item)?;
-            }
-        }
-        if !self.byweekno.is_empty() {
-            write!(f, ";BYWEEKNO=")?;
-            for (pos, item) in self.byweekno.iter().enumerate() {
-                if pos > 0 {
-                    write!(f, ",")?;
-                }
-                write!(f, "{}", item)?;
-            }
-        }
-        if !self.bymonth.is_empty() {
-            write!(f, ";BYMONTH=")?;
-            for (pos, item) in self.bymonth.iter().enumerate() {
-                if pos > 0 {
-                    write!(f, ",")?;
-                }
-                write!(f, "{}", item)?;
-            }
-        }
-        if !self.bysetpos.is_empty() {
-            write!(f, ";BYSETPOS=")?;
-            for (pos, item) in self.bysetpos.iter().enumerate() {
-                if pos > 0 {
-                    write!(f, ",")?;
-                }
-                write!(f, "{}", item)?;
-            }
-        }
-        if let Some(wkst) = self.wkst {
-            write!(f, ";WKST={}", wkst.as_str())?;
-        }
-        if let Some(rscale) = &self.rscale {
-            write!(f, ";RSCALE={}", rscale.as_str())?;
-        } else if self.skip.is_some() {
-            write!(f, ";RSCALE={}", CalendarScale::Gregorian.as_str())?;
-        }
-        if let Some(skip) = &self.skip {
-            write!(f, ";SKIP={}", skip.as_str())?;
-        }
-
-        Ok(())
-    }
+    };
 }
 
-impl Display for ICalendarDay {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(ordwk) = self.ordwk {
-            write!(f, "{}", ordwk)?;
-        }
-        write!(f, "{}", self.weekday.as_str())
-    }
-}
-
-impl Display for ICalendarMonth {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if !self.is_leap() {
-            write!(f, "{}", self.month())
-        } else {
-            write!(f, "{}L", self.month())
-        }
-    }
-}
+impl_rule_display!(ICalendarRecurrenceRule, ICalendarDay, ICalendarMonth);
+#[cfg(feature = "rkyv")]
+impl_rule_display!(
+    ArchivedICalendarRecurrenceRule,
+    ArchivedICalendarDay,
+    ArchivedICalendarMonth
+);
 
 impl Display for ICalendarPeriod {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -548,8 +460,34 @@ impl PartialDateTime {
     }
 }
 
-impl Display for ICalendar {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.write_to(f)
+#[cfg(feature = "rkyv")]
+mod archived {
+    use super::*;
+    use crate::common::iana::AsNative;
+    use crate::{
+        common::ArchivedPartialDateTime,
+        icalendar::{ArchivedICalendarDuration, ArchivedICalendarPeriod},
+    };
+
+    impl Display for ArchivedICalendarPeriod {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            self.native().fmt(f)
+        }
+    }
+
+    impl Display for ArchivedICalendarDuration {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            self.native().fmt(f)
+        }
+    }
+
+    impl ArchivedPartialDateTime {
+        pub fn format_as_ical(
+            &self,
+            out: &mut impl Write,
+            fmt: &ICalendarValueType,
+        ) -> std::fmt::Result {
+            self.to_native().format_as_ical(out, fmt)
+        }
     }
 }

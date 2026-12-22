@@ -22,13 +22,9 @@ where
     B: JSContactId,
 {
     /// Parses JSContact data and checks the `@type` of each object (see
-    /// [`JSContact::validate`]).
+    /// [`JSContact::new`]).
     pub fn parse(json: &'x str) -> Result<Self, ParseError> {
-        let contact = Value::parse_json(json)
-            .map(JSContact)
-            .map_err(ParseError::Json)?;
-        contact.validate()?;
-        Ok(contact)
+        Ok(Self::new(Value::parse_json(json)?)?)
     }
 
     pub fn to_string_pretty(&self) -> String {
@@ -43,7 +39,7 @@ where
 {
     type Property = JSContactProperty<I>;
 
-    fn try_parse<P>(key: &Key<'_, Self::Property>, value: &str) -> Option<Self> {
+    fn try_parse(key: &Key<'_, Self::Property>, value: &str) -> Option<Self> {
         if let Key::Property(prop) = key {
             // A patch sets the property its pointer ends in.
             match prop.patch_or_prop() {
@@ -148,11 +144,63 @@ impl<I: JSContactId> crate::json::Property for JSContactProperty<I> {
     }
 
     fn to_cow(&self) -> Cow<'static, str> {
-        self.to_string()
+        JSContactProperty::to_cow(self)
+    }
+
+    fn text_is_constant(&self) -> bool {
+        !matches!(
+            self,
+            JSContactProperty::Pointer(_)
+                | JSContactProperty::IdValue(_)
+                | JSContactProperty::IdReference(_)
+                | JSContactProperty::LanguageTag(_)
+        )
+    }
+
+    fn write_text(&self, out: &mut dyn std::fmt::Write) -> std::fmt::Result {
+        match self {
+            JSContactProperty::Pointer(pointer) => write!(out, "{pointer}"),
+            JSContactProperty::IdValue(id) => write!(out, "{id}"),
+            JSContactProperty::IdReference(id) => write!(out, "#{id}"),
+            JSContactProperty::LanguageTag(tag) => out.write_str(tag),
+            constant => out.write_str(&constant.to_cow()),
+        }
+    }
+
+    fn text_differs(&self, other: &Self) -> bool {
+        // Two property names, two ids or two language tags that are not
+        // equal: no two properties have the same name.
+        (self.is_name() && other.is_name())
+            || matches!(
+                (self, other),
+                (JSContactProperty::IdValue(_), JSContactProperty::IdValue(_))
+                    | (
+                        JSContactProperty::IdReference(_),
+                        JSContactProperty::IdReference(_)
+                    )
+                    | (
+                        JSContactProperty::LanguageTag(_),
+                        JSContactProperty::LanguageTag(_)
+                    )
+            )
     }
 }
 
 impl<I: JSContactId> JSContactProperty<I> {
+    /// Whether this is the name of a property, rather than a key of a map.
+    fn is_name(&self) -> bool {
+        !matches!(
+            self,
+            JSContactProperty::IdValue(_)
+                | JSContactProperty::IdReference(_)
+                | JSContactProperty::LanguageTag(_)
+                | JSContactProperty::Context(_)
+                | JSContactProperty::Feature(_)
+                | JSContactProperty::SortAsKind(_)
+                | JSContactProperty::Pointer(_)
+        )
+    }
+
     fn patch_or_prop(&self) -> &JSContactProperty<I> {
         if let JSContactProperty::Pointer(ptr) = self
             && let Some(JsonPointerItem::Key(Key::Property(prop))) = ptr.last()

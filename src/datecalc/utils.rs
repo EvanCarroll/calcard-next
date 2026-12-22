@@ -4,9 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
-use super::duration_from_midnight;
-use jiff::{ZonedDateTime, civil, tz::TimeZone};
-use std::ops;
+use jiff::civil;
 
 /// Returns the number of days between 1970-01-01 and the given proleptic
 /// Gregorian date (negative for earlier dates).
@@ -65,59 +63,4 @@ pub(crate) fn is_leap_year(year: i32) -> bool {
 #[inline(always)]
 pub(crate) fn get_year_len(year: i32) -> u16 {
     if is_leap_year(year) { 366 } else { 365 }
-}
-
-pub(crate) trait DifferentSigns {
-    fn different_sign(a: Self, b: Self) -> bool;
-}
-
-macro_rules! impl_different_signs {
-    ($($ty:ty),*) => {
-        $(
-        impl DifferentSigns for $ty {
-            fn different_sign(a: Self, b: Self) -> bool {
-                a > 0 && b < 0 || a < 0 && b > 0
-            }
-        })*
-    };
-    (@unsigned, $($ty:ty),*) => {
-        $(
-        impl DifferentSigns for $ty {
-            fn different_sign(_: Self, _: Self) -> bool {
-                false
-            }
-        })*
-    };
-}
-impl_different_signs!(isize, i32, i16);
-impl_different_signs!(@unsigned, usize, u32, u16, u8);
-
-pub(crate) fn pymod<T>(a: T, b: T) -> T
-where
-    T: DifferentSigns + Copy + ops::Rem<Output = T> + ops::Add<Output = T>,
-{
-    let r = a % b;
-    // If r and b differ in sign, add b to wrap the result to the correct sign.
-    if T::different_sign(r, b) { r + b } else { r }
-}
-
-pub(crate) fn add_time_to_date(
-    tz: &TimeZone,
-    date: civil::Date,
-    time: civil::Time,
-) -> Option<ZonedDateTime> {
-    if let Ok(dt) = tz
-        .to_ambiguous_zoned_datetime(date.to_datetime(time))
-        .unambiguous()
-    {
-        return Some(dt);
-    }
-    // If the day is a daylight saving time, the above code might not work, and we
-    // can try to get a valid datetime by adding the `time` as a duration instead.
-    let dt = tz
-        .to_ambiguous_zoned_datetime(date.to_datetime(civil::Time::midnight()))
-        .unambiguous()
-        .ok()?;
-    let day_duration = duration_from_midnight(time);
-    dt.checked_add(day_duration).ok()
 }

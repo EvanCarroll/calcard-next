@@ -4,30 +4,16 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
-pub(crate) mod eval;
 pub(crate) mod parser;
+pub(crate) mod walk;
 
-use crate::json::{Element, Key, Property, Value};
+use crate::json::{Key, Property};
 use std::{
     borrow::Cow,
-    fmt::{Debug, Display, Formatter},
+    fmt::{Debug, Display, Formatter, Write},
     iter::Peekable,
     slice::Iter,
 };
-
-pub trait JsonPointerHandler<'x, P: Property, E: Element>: Debug {
-    fn eval_jptr<'y>(
-        &'y self,
-        pointer: JsonPointerIter<'_, P>,
-        results: &mut Vec<Cow<'y, Value<'x, P, E>>>,
-    );
-    fn patch_jptr<'y: 'x>(
-        &mut self,
-        pointer: JsonPointerIter<'_, P>,
-        value: Value<'y, P, E>,
-    ) -> bool;
-    fn to_value<'y>(&'y self) -> Cow<'y, Value<'x, P, E>>;
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct JsonPointer<P: Property>(pub(crate) Vec<JsonPointerItem<P>>);
@@ -60,26 +46,37 @@ impl<P: Property> JsonPointer<P> {
         self.0
     }
 
+    /// The pointer of `items`, each a key or an index, with `~` and `/`
+    /// escaped (RFC 6901, Section 3) and without a leading `/`.
     pub fn encode<I, T>(items: I) -> String
     where
         I: IntoIterator<Item = T>,
         T: AsRef<str>,
     {
         let mut encoded = String::with_capacity(8);
-        for (pos, item) in items.into_iter().enumerate() {
-            if pos > 0 {
-                encoded.push('/');
+        Self::encode_into(&mut encoded, items);
+        encoded
+    }
+
+    /// Adds `items` to the pointer in `pointer`, as [`JsonPointer::encode`]
+    /// writes them.
+    pub fn encode_into<I, T>(pointer: &mut String, items: I)
+    where
+        I: IntoIterator<Item = T>,
+        T: AsRef<str>,
+    {
+        for (position, item) in items.into_iter().enumerate() {
+            if position > 0 || !pointer.is_empty() {
+                pointer.push('/');
             }
-            let item = item.as_ref();
-            for c in item.chars() {
+            for c in item.as_ref().chars() {
                 match c {
-                    '~' => encoded.push_str("~0"),
-                    '/' => encoded.push_str("~1"),
-                    _ => encoded.push(c),
+                    '~' => pointer.push_str("~0"),
+                    '/' => pointer.push_str("~1"),
+                    _ => pointer.push(c),
                 }
             }
         }
-        encoded
     }
 
     pub fn first(&self) -> Option<&JsonPointerItem<P>> {
@@ -109,10 +106,6 @@ impl<P: Property> JsonPointer<P> {
     pub fn as_slice(&self) -> &[JsonPointerItem<P>] {
         &self.0
     }
-
-    pub fn as_mut_slice(&mut self) -> &mut [JsonPointerItem<P>] {
-        &mut self.0
-    }
 }
 
 impl<P: Property> JsonPointerItem<P> {
@@ -123,18 +116,20 @@ impl<P: Property> JsonPointerItem<P> {
         }
     }
 
-    pub fn as_property_key(&self) -> Option<&P> {
+    /// The array index this item names: a number, or a key whose text is
+    /// one, as a key that was parsed as an id is. As in RFC 6901, Section 4,
+    /// an index has no sign and no leading zeros.
+    pub fn as_index(&self) -> Option<usize> {
         match self {
-            JsonPointerItem::Key(Key::Property(key)) => Some(key),
-            _ => None,
-        }
-    }
-
-    pub fn as_string_key(&self) -> Option<&str> {
-        match self {
-            JsonPointerItem::Key(Key::Borrowed(key)) => Some(key),
-            JsonPointerItem::Key(Key::Owned(key)) => Some(key),
-            _ => None,
+            JsonPointerItem::Number(index) => usize::try_from(*index).ok(),
+            JsonPointerItem::Key(key) => key.with_str(|text| {
+                let canonical = text == "0"
+                    || (!text.starts_with('0')
+                        && !text.is_empty()
+                        && text.bytes().all(|b| b.is_ascii_digit()));
+                canonical.then(|| text.parse().ok()).flatten()
+            }),
+            JsonPointerItem::Root | JsonPointerItem::Wildcard => None,
         }
     }
 
@@ -158,15 +153,16 @@ impl<P: Property> Display for JsonPointer<P> {
             match ptr {
                 JsonPointerItem::Root => {}
                 JsonPointerItem::Wildcard => write!(f, "*")?,
-                JsonPointerItem::Key(k) => {
-                    for c in k.to_string().chars() {
+                JsonPointerItem::Key(k) => k.with_str(|text| {
+                    for c in text.chars() {
                         match c {
-                            '~' => write!(f, "~0")?,
-                            '/' => write!(f, "~1")?,
-                            _ => write!(f, "{}", c)?,
+                            '~' => f.write_str("~0")?,
+                            '/' => f.write_str("~1")?,
+                            _ => f.write_char(c)?,
                         }
                     }
-                }
+                    Ok(())
+                })?,
                 JsonPointerItem::Number(n) => write!(f, "{}", n)?,
             }
         }

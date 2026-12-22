@@ -7,7 +7,7 @@
 //! "localizations: String[PatchObject]" maps language tags to PatchObjects
 //! whose keys are pointers (RFC 9553, Section 2.7.1).
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::json::{JsonPointerItem, Key, Value};
 use calcard_next::{
@@ -22,7 +22,7 @@ type Val = JSContactValue<String, String>;
 fn localizations<'a>(
     contact: &'a JSContact<'_, String, String>,
 ) -> &'a calcard_next::json::Map<'a, Prop, Val> {
-    let Value::Object(card) = &contact.0 else {
+    let Value::Object(card) = contact.as_value() else {
         panic!("not an object")
     };
     match card.get(&Key::Property(JSContactProperty::Localizations)) {
@@ -79,7 +79,7 @@ fn serialization_is_unchanged() {
 #[test]
 fn converted_localizations_have_the_parsed_keys() {
     let parsed = JSContact::<String, String>::parse(CARD).unwrap();
-    let vcard = parsed.clone().into_vcard().unwrap();
+    let vcard = parsed.clone().into_vcard();
     let converted = VCard::parse(vcard.to_string())
         .unwrap()
         .into_jscontact::<String, String>();

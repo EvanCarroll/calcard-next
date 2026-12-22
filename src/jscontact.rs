@@ -5,7 +5,7 @@
  */
 
 use crate::common::CalendarScale;
-use crate::json::{JsonPointer, Value};
+use crate::json::{JsonPointer, Key, Map, Value};
 use serde::Serialize;
 use std::{
     borrow::Cow,
@@ -17,13 +17,30 @@ use std::{
 mod diagnostic;
 pub mod export;
 pub mod import;
+mod jcard;
+mod names;
 pub mod parser;
-pub mod types;
+mod structured;
 pub(crate) mod validate;
+mod vcard_enums;
 
+/// A key of a JSContact object.
+pub(crate) type JsKey<'x, I> = Key<'x, JSContactProperty<I>>;
+/// A value of a JSContact object.
+pub(crate) type JsValue<'x, I, B> = Value<'x, JSContactProperty<I>, JSContactValue<I, B>>;
+/// A JSContact object.
+pub(crate) type JsMap<'x, I, B> = Map<'x, JSContactProperty<I>, JSContactValue<I, B>>;
+
+/// A JSContact Card (RFC 9553).
+///
+/// The `@type` of each of its objects fits its position (RFC 9553, Section
+/// 1.3.4): [`JSContact::parse`] and [`JSContact::new`] check that, and the
+/// conversion from vCard keeps to it, so the conversion to vCard does not
+/// check again. To change a Card, take its value with
+/// [`JSContact::into_inner`] and make a Card of the changed value.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[repr(transparent)]
-pub struct JSContact<'x, I, B>(pub Value<'x, JSContactProperty<I>, JSContactValue<I, B>>)
+pub struct JSContact<'x, I, B>(Value<'x, JSContactProperty<I>, JSContactValue<I, B>>)
 where
     I: JSContactId,
     B: JSContactId;
@@ -408,14 +425,8 @@ impl<I: JSContactId, B: JSContactId> From<I> for JSContactValue<I, B> {
     }
 }
 
-impl<'x, I: JSContactId, B: JSContactId> Default for JSContact<'x, I, B> {
-    fn default() -> Self {
-        Self(Value::Object(crate::json::Map::new()))
-    }
-}
-
 impl<I: JSContactId> Display for JSContactProperty<I> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.to_string().as_ref())
+        f.write_str(self.to_cow().as_ref())
     }
 }

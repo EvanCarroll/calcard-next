@@ -27,7 +27,7 @@ Then open http://localhost:8080.
 ## Crate features
 
 The WASM build enables calcard-next's `wasm` feature (32-bit `hashify`) on top of the
-default `jmap` feature, which provides the `jscalendar` and `jscontact` modules the
+default `js` feature, which provides the `jscalendar` and `jscontact` modules the
 conversions depend on.
 
 ## Deploy

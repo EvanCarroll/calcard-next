@@ -4,143 +4,178 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
-use super::{PartialDateTime, VCard, VCardEntry, VCardValueType, VCardVersion};
-use crate::{
-    common::{
-        IanaString,
-        parser::Timestamp,
-        writer::{
-            FoldingWriter, LineWriter, write_bytes, write_jscomps, write_param_value, write_text,
-        },
-    },
-    vcard::{
-        VCardParameterName, VCardParameterValue, VCardProperty, VCardValue, ValueSeparator,
-        media_type::legacy_media_type,
+//! Writes vCard. The writer is generic over the views of
+//! the `view` module, which the native types and their archived forms
+//! both give, so the two are written by the same code.
+
+#[cfg(feature = "rkyv")]
+use super::{ArchivedVCard, ArchivedVCardEntry};
+use super::{
+    PartialDateTime, VCard, VCardEntry, VCardParameterName, VCardValueType, VCardVersion,
+    ValueSeparator,
+    media_type::legacy_media_type,
+    view::{CardView, EntryView, ParamValueRef, ParamView, ValueRef, ValueView},
+};
+use crate::common::{
+    parser::Timestamp,
+    writer::{
+        FoldingWriter, LineWriter, write_bytes, write_jscomps, write_param_value, write_text,
     },
 };
 use std::fmt::{Display, Write};
 
-impl VCard {
-    pub fn write_to(&self, out: &mut impl Write, version: VCardVersion) -> std::fmt::Result {
-        write!(out, "BEGIN:VCARD\r\n")?;
-        write!(out, "VERSION:{version}\r\n")?;
-        let is_v4 = matches!(version, VCardVersion::V4_0);
-        for entry in &self.entries {
-            if !matches!(
-                entry.name,
-                VCardProperty::Begin | VCardProperty::End | VCardProperty::Version
-            ) {
-                entry.write_to(out, is_v4)?;
+macro_rules! impl_write_to {
+    ($card:ident, $entry:ident) => {
+        impl $card {
+            /// Writes the card as the given version of vCard. The `BEGIN`, `END`
+            /// and `VERSION` properties among its entries are not written; those
+            /// of the card being written are.
+            pub fn write_to(
+                &self,
+                out: &mut impl Write,
+                version: VCardVersion,
+            ) -> std::fmt::Result {
+                write_card(self, out, version)
             }
         }
-        write!(out, "END:VCARD\r\n")
-    }
+
+        impl $entry {
+            /// Writes the property as a content line.
+            pub fn write_to(&self, out: &mut impl Write, is_v4: bool) -> std::fmt::Result {
+                write_entry(self, out, is_v4, true)
+            }
+
+            /// Writes the content line of the property up to and including the
+            /// `:`, without its value.
+            pub fn write_without_value(
+                &self,
+                out: &mut impl Write,
+                is_v4: bool,
+            ) -> std::fmt::Result {
+                write_entry(self, out, is_v4, false)
+            }
+        }
+
+        impl Display for $card {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.write_to(f, self.version().unwrap_or_default())
+            }
+        }
+    };
 }
 
-impl VCardEntry {
-    pub fn write_to(&self, out: &mut impl Write, is_v4: bool) -> std::fmt::Result {
-        let mut folded = FoldingWriter::new(out);
-        let out = &mut folded;
+impl_write_to!(VCard, VCardEntry);
+#[cfg(feature = "rkyv")]
+impl_write_to!(ArchivedVCard, ArchivedVCardEntry);
 
-        if let Some(group_name) = &self.group {
-            out.write_atomic(group_name)?;
-            out.write_atomic(".")?;
+fn write_card<C: CardView>(
+    card: &C,
+    out: &mut impl Write,
+    version: VCardVersion,
+) -> std::fmt::Result {
+    write!(out, "BEGIN:VCARD\r\n")?;
+    write!(out, "VERSION:{version}\r\n")?;
+    let is_v4 = matches!(version, VCardVersion::V4_0);
+    for entry in card.entries() {
+        if !entry.is_envelope() {
+            write_entry(entry, out, is_v4, true)?;
+        }
+    }
+    write!(out, "END:VCARD\r\n")
+}
+
+fn write_entry<E: EntryView>(
+    entry: &E,
+    out: &mut impl Write,
+    is_v4: bool,
+    with_value: bool,
+) -> std::fmt::Result {
+    let mut folded = FoldingWriter::new(out);
+    let out = &mut folded;
+    let params = entry.params();
+    let values = entry.values();
+
+    if let Some(group_name) = entry.group() {
+        out.write_atomic(group_name)?;
+        out.write_atomic(".")?;
+    }
+
+    out.write_atomic(entry.name())?;
+    let mut types = None;
+    let mut last_param: Option<&<E::Param as ParamView>::Name> = None;
+
+    for param in params {
+        let name = param.name();
+        let value = param.value();
+
+        if last_param.is_some_and(|last_param| last_param == name) {
+            out.write_atomic(",")?;
+        } else {
+            out.write_atomic(";")?;
+            out.write_atomic(param.name_str())?;
+            if !matches!(value, ParamValueRef::Null) {
+                out.write_atomic("=")?;
+            }
+            last_param = Some(name);
         }
 
-        out.write_atomic(self.name.as_str())?;
-        let mut types = None;
-        let mut last_param: Option<&VCardParameterName> = None;
-
-        for param in &self.params {
-            if last_param.is_some_and(|last_param| last_param == &param.name) {
-                out.write_atomic(",")?;
-            } else {
-                out.write_atomic(";")?;
-                out.write_atomic(param.name.as_str())?;
-                if !matches!(param.value, VCardParameterValue::Null) {
-                    out.write_atomic("=")?;
+        match value {
+            ParamValueRef::Text(v) => write_param_value(out, v)?,
+            ParamValueRef::Integer(v) => write!(out, "{v}")?,
+            ParamValueRef::Timestamp(v) => write!(out, "{}", Timestamp(v))?,
+            ParamValueRef::Bool(v) => out.write_atomic(if v { "TRUE" } else { "FALSE" })?,
+            ParamValueRef::ValueType(v) => {
+                if types.is_none() {
+                    types = Some(v);
                 }
-                last_param = Some(&param.name);
+                write_param_value(out, crate::common::IanaString::as_str(&v))?;
             }
+            ParamValueRef::Iana(v) => write_param_value(out, v)?,
+            ParamValueRef::Jscomps(v) => {
+                out.write_atomic("\"")?;
+                write_jscomps(out, v)?;
+                out.write_atomic("\"")?;
+                last_param = None;
+            }
+            ParamValueRef::Null => last_param = None,
+        }
+    }
 
-            match &param.value {
-                VCardParameterValue::Text(v) => {
-                    write_param_value(out, v)?;
-                }
-                VCardParameterValue::Integer(i) => {
-                    write!(out, "{i}")?;
-                }
-                VCardParameterValue::Timestamp(v) => {
-                    write!(out, "{}", Timestamp(*v))?;
-                }
-                VCardParameterValue::Bool(v) => {
-                    out.write_atomic(if *v { "TRUE" } else { "FALSE" })?;
-                }
-                VCardParameterValue::ValueType(v) => {
-                    if types.is_none() {
-                        types = Some(v);
-                    }
-                    write_param_value(out, v.as_str())?;
-                }
-                VCardParameterValue::Type(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                VCardParameterValue::Calscale(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                VCardParameterValue::Level(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                VCardParameterValue::Phonetic(v) => {
-                    write_param_value(out, v.as_str())?;
-                }
-                VCardParameterValue::Jscomps(v) => {
-                    out.write_atomic("\"")?;
-                    write_jscomps(out, v)?;
-                    out.write_atomic("\"")?;
-                    last_param = None;
-                }
-                VCardParameterValue::Null => {
-                    last_param = None;
-                }
+    if !is_v4 {
+        if let Some(media_type) = values.iter().find_map(|v| match v.value() {
+            ValueRef::Binary { content_type, .. } => Some(content_type),
+            _ => None,
+        }) {
+            out.write_atomic(";ENCODING=b")?;
+
+            if let Some(media_type) = media_type
+                && !params
+                    .iter()
+                    .any(|param| *param.name() == VCardParameterName::Type)
+                && let Some(token) = legacy_media_type(entry.name(), media_type)
+            {
+                out.write_atomic(";TYPE=")?;
+                out.write_atomic(&token)?;
             }
         }
 
-        if !is_v4 {
-            if let Some(data) = self.values.iter().find_map(|v| match v {
-                VCardValue::Binary(data) => Some(data),
-                _ => None,
-            }) {
-                out.write_atomic(";ENCODING=b")?;
-
-                if let Some(media_type) = data.content_type.as_deref()
-                    && !self
-                        .params
-                        .iter()
-                        .any(|param| param.name == VCardParameterName::Type)
-                    && let Some(token) = legacy_media_type(self.name.as_str(), media_type)
-                {
-                    out.write_atomic(";TYPE=")?;
-                    out.write_atomic(&token)?;
-                }
-            }
-
-            if self.values.iter().any(|v| match v {
-                VCardValue::Text(s) => !s.is_ascii(),
-                VCardValue::Component(items) => items.iter().any(|s| !s.is_ascii()),
-                _ => false,
-            }) {
-                out.write_atomic(";CHARSET=UTF-8")?;
-            }
+        if values.iter().any(|v| match v.value() {
+            ValueRef::Text(s) => !s.is_ascii(),
+            ValueRef::Component(items) => items.iter().any(|s| !s.as_ref().is_ascii()),
+            _ => false,
+        }) {
+            out.write_atomic(";CHARSET=UTF-8")?;
         }
+    }
 
-        out.write_atomic(":")?;
+    out.write_atomic(":")?;
 
-        let (default_type, value_separator) = self.name.default_types();
+    if with_value {
+        let (default_type, value_separator) = entry.default_types();
         let default_type = default_type.unwrap_vcard();
 
         let mut separator = ";";
-        let mut escape_semicolon = matches!(types.unwrap_or(&default_type), VCardValueType::Text);
+        let mut escape_semicolon = matches!(types.unwrap_or(default_type), VCardValueType::Text);
         let mut escape_comma = escape_semicolon;
 
         match value_separator {
@@ -156,72 +191,61 @@ impl VCardEntry {
             _ => {}
         }
 
-        for (pos, value) in self.values.iter().enumerate() {
+        for (pos, value) in values.iter().enumerate() {
             if pos > 0 {
                 out.write_atomic(separator)?;
             }
 
-            match value {
-                VCardValue::Text(v) => {
-                    write_text(out, v, escape_semicolon, escape_comma)?;
-                }
-                VCardValue::Component(v) => {
+            match value.value() {
+                ValueRef::Text(v) => write_text(out, v, escape_semicolon, escape_comma)?,
+                ValueRef::Component(v) => {
                     for (pos, item) in v.iter().enumerate() {
                         if pos > 0 {
                             out.write_atomic(",")?;
                         }
-                        write_text(out, item, true, true)?;
+                        write_text(out, item.as_ref(), true, true)?;
                     }
                 }
-                VCardValue::Integer(v) => {
-                    write!(out, "{v}")?;
-                }
-                VCardValue::Float(v) => {
-                    write!(out, "{v}")?;
-                }
-                VCardValue::Boolean(v) => {
-                    out.write_atomic(if *v { "TRUE" } else { "FALSE" })?;
-                }
-                VCardValue::PartialDateTime(v) => {
+                ValueRef::Integer(v) => write!(out, "{v}")?,
+                ValueRef::Float(v) => write!(out, "{v}")?,
+                ValueRef::Boolean(v) => out.write_atomic(if v { "TRUE" } else { "FALSE" })?,
+                ValueRef::PartialDateTime(v) => {
+                    // A value after the first takes the type of the VALUE
+                    // parameter at its position, if there is one.
                     let typ = if pos == 0 {
                         types
                     } else {
-                        self.parameters(&VCardParameterName::Value)
+                        params
+                            .iter()
+                            .filter(|param| *param.name() == VCardParameterName::Value)
                             .nth(pos)
-                            .and_then(|v| v.as_value_type())
-                            .and_then(|v| v.iana().copied())
+                            .and_then(|param| match param.value() {
+                                ParamValueRef::ValueType(v) => Some(v),
+                                _ => None,
+                            })
                     }
-                    .unwrap_or(&default_type);
+                    .unwrap_or(default_type);
                     if is_v4 {
-                        v.format_as_vcard(out, typ)?;
+                        v.format_as_vcard(out, &typ)?;
                     } else {
-                        v.format_as_legacy_vcard(out, typ)?;
+                        v.format_as_legacy_vcard(out, &typ)?;
                     }
                 }
-                VCardValue::Binary(v) => {
+                ValueRef::Binary { content_type, data } => {
                     if is_v4 {
-                        let media_type = v.content_type.as_deref().unwrap_or_default();
                         out.write_str("data:")?;
-                        out.write_str(media_type)?;
+                        out.write_str(content_type.unwrap_or_default())?;
                         out.write_str(";")?;
                         out.write_atomic("base64\\,")?;
                     }
-                    write_bytes(out, &v.data)?;
+                    write_bytes(out, data)?;
                 }
-                VCardValue::Sex(v) => {
-                    out.write_atomic(v.as_str())?;
-                }
-                VCardValue::GramGender(v) => {
-                    out.write_atomic(v.as_str())?;
-                }
-                VCardValue::Kind(v) => {
-                    out.write_atomic(v.as_str())?;
-                }
+                ValueRef::Iana(v) => out.write_atomic(v)?,
             }
         }
-
-        out.end_line()
     }
+
+    out.end_line()
 }
 
 impl PartialDateTime {
@@ -483,9 +507,18 @@ impl PartialDateTime {
     }
 }
 
-impl Display for VCard {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.write_to(f, self.version().unwrap_or_default())
+#[cfg(feature = "rkyv")]
+impl crate::common::ArchivedPartialDateTime {
+    pub fn format_as_vcard(&self, out: &mut impl Write, fmt: &VCardValueType) -> std::fmt::Result {
+        self.to_native().format_as_vcard(out, fmt)
+    }
+
+    pub fn format_as_legacy_vcard(
+        &self,
+        out: &mut impl Write,
+        fmt: &VCardValueType,
+    ) -> std::fmt::Result {
+        self.to_native().format_as_legacy_vcard(out, fmt)
     }
 }
 

@@ -33,7 +33,7 @@
 //! Each test checks what the RFC prose says about its example, on the
 //! upgraded 2.0 object, the iCalendar it converts to, and its occurrences.
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{
     common::timezone::Tz,
@@ -452,7 +452,8 @@ fn recurring_event_with_overrides() {
     assert_eq!(occurrences(OVERRIDES, Tz::UTC, 100), expected);
 
     // The patched occurrences, expanded from JSCalendar directly.
-    let expand = parse(OVERRIDES).expand_between(
+    let calendar = parse(OVERRIDES);
+    let expand = calendar.expand_between(
         Tz::UTC,
         ts("2020-01-01T00:00:00Z"),
         ts("2020-07-01T00:00:00Z"),
@@ -466,7 +467,7 @@ fn recurring_event_with_overrides() {
             .iter()
             .find(|i| i.recurrence_id.map(|r| r.to_rfc3339()).as_deref() == Some(rid))
             .unwrap_or_else(|| panic!("no instance {rid}"));
-        serde_json::from_str(&instance.object.to_string_pretty()).expect("JSON")
+        serde_json::from_str(&instance.object().to_string_pretty()).expect("JSON")
     };
 
     let intro = instance("2020-01-07T14:00:00");
@@ -555,7 +556,8 @@ fn recurring_event_with_participants() {
         ]
     );
 
-    let expand = parse(PARTICIPANTS).expand_between(
+    let calendar = parse(PARTICIPANTS);
+    let expand = calendar.expand_between(
         Tz::UTC,
         ts("2020-02-20T00:00:00Z"),
         ts("2020-03-15T00:00:00Z"),
@@ -567,7 +569,7 @@ fn recurring_event_with_participants() {
         .iter()
         .map(|instance| {
             let object: Value =
-                serde_json::from_str(&instance.object.to_string_pretty()).expect("JSON");
+                serde_json::from_str(&instance.object().to_string_pretty()).expect("JSON");
             (
                 object["start"].as_str().unwrap().to_string(),
                 object["participants"]["dG9tQGZvb2Jhci5xlLmNvbQ"]["participationStatus"]

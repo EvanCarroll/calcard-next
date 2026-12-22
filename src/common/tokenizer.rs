@@ -25,106 +25,204 @@ pub(crate) enum StopChar {
     Lf,
 }
 
-impl<'x> Parser<'x> {
-    pub(crate) fn expect_iana_token(&mut self) {
-        self.stop_colon = true;
-        self.stop_semicolon = true;
-        self.stop_comma = true;
-        self.stop_equal = true;
-        self.unfold_qp = false;
-        self.unfold_b64 = false;
-        self.unquote = true;
-        self.stop_dot = false;
-        self.skip_ws = true;
-        self.strip_ctl = false;
-    }
+/// What a byte means to the tokenizer in a [`TokenMode`].
+type ByteClass = u8;
 
-    pub(crate) fn expect_single_value(&mut self) {
-        self.stop_colon = false;
-        self.stop_comma = false;
-        self.stop_equal = false;
-        self.stop_semicolon = false;
-        self.unquote = false;
-        self.unfold_qp = false;
-        self.unfold_b64 = false;
-        self.stop_dot = false;
-        self.skip_ws = false;
-        self.strip_ctl = false;
-    }
+const ORDINARY: ByteClass = 0;
+const WHITESPACE: ByteClass = 1;
+const CR: ByteClass = 2;
+const LF: ByteClass = 3;
+const BACKSLASH: ByteClass = 4;
+const QUOTE: ByteClass = 5;
+const COLON: ByteClass = 6;
+const SEMICOLON: ByteClass = 7;
+const COMMA: ByteClass = 8;
+const EQUAL: ByteClass = 9;
+const DOT: ByteClass = 10;
+const CONTROL: ByteClass = 11;
 
-    pub(crate) fn expect_multi_value_comma(&mut self) {
-        self.stop_colon = false;
-        self.stop_comma = true;
-        self.stop_equal = false;
-        self.stop_semicolon = false;
-        self.unquote = false;
-        self.unfold_qp = false;
-        self.unfold_b64 = false;
-        self.stop_dot = false;
-        self.skip_ws = true;
-        self.strip_ctl = false;
-    }
+/// The characters a token stops at, and those it drops.
+struct Classes {
+    colon: bool,
+    semicolon: bool,
+    comma: bool,
+    equal: bool,
+    dot: bool,
+    /// `"` is not part of the token, and a stop character between two of
+    /// them is.
+    unquote: bool,
+    /// Control characters are dropped.
+    strip_ctl: bool,
+}
 
-    pub(crate) fn expect_multi_value_semicolon(&mut self) {
-        self.stop_colon = false;
-        self.stop_comma = false;
-        self.stop_equal = false;
-        self.stop_semicolon = true;
-        self.unquote = false;
-        self.unfold_qp = false;
-        self.unfold_b64 = false;
-        self.stop_dot = false;
-        self.skip_ws = false;
-        self.strip_ctl = false;
-    }
-
-    pub(crate) fn expect_multi_value_semicolon_and_comma(&mut self) {
-        self.stop_colon = false;
-        self.stop_comma = true;
-        self.stop_equal = false;
-        self.stop_semicolon = true;
-        self.unquote = false;
-        self.unfold_qp = false;
-        self.unfold_b64 = false;
-        self.stop_dot = false;
-        self.skip_ws = false;
-        self.strip_ctl = false;
-    }
-
-    pub(crate) fn expect_param_value(&mut self) {
-        self.stop_colon = true;
-        self.stop_semicolon = true;
-        self.stop_comma = true;
-        self.stop_equal = false;
-        self.unfold_qp = false;
-        self.unfold_b64 = false;
-        self.unquote = true;
-        self.stop_dot = false;
-        self.skip_ws = true;
-        self.strip_ctl = true;
-    }
-
-    pub(crate) fn expect_rrule_value(&mut self) {
-        self.stop_colon = true;
-        self.stop_comma = true;
-        self.stop_equal = true;
-        self.stop_semicolon = true;
-        self.unquote = false;
-        self.unfold_qp = false;
-        self.unfold_b64 = false;
-        self.stop_dot = false;
-        self.skip_ws = true;
-        self.strip_ctl = false;
-    }
-
-    fn try_unfold(&mut self) -> bool {
-        if let Some((_, next)) = self.iter.peek()
-            && (**next == b' ' || **next == b'\t')
-        {
-            self.iter.next();
-            return true;
+impl Classes {
+    const fn table(self) -> [ByteClass; 256] {
+        let mut table = [ORDINARY; 256];
+        table[b' ' as usize] = WHITESPACE;
+        table[b'\t' as usize] = WHITESPACE;
+        table[b'\r' as usize] = CR;
+        table[b'\n' as usize] = LF;
+        table[b'\\' as usize] = BACKSLASH;
+        if self.unquote {
+            table[b'"' as usize] = QUOTE;
         }
-        false
+        if self.colon {
+            table[b':' as usize] = COLON;
+        }
+        if self.semicolon {
+            table[b';' as usize] = SEMICOLON;
+        }
+        if self.comma {
+            table[b',' as usize] = COMMA;
+        }
+        if self.equal {
+            table[b'=' as usize] = EQUAL;
+        }
+        if self.dot {
+            table[b'.' as usize] = DOT;
+        }
+        if self.strip_ctl {
+            let mut byte = 0;
+            while byte < 0x20 {
+                if table[byte] == ORDINARY {
+                    table[byte] = CONTROL;
+                }
+                byte += 1;
+            }
+            table[0x7F] = CONTROL;
+        }
+        table
+    }
+}
+
+static IANA_TOKEN: [ByteClass; 256] = Classes {
+    colon: true,
+    semicolon: true,
+    comma: true,
+    equal: true,
+    dot: false,
+    unquote: true,
+    strip_ctl: false,
+}
+.table();
+static GROUP_OR_IANA_TOKEN: [ByteClass; 256] = Classes {
+    colon: true,
+    semicolon: true,
+    comma: true,
+    equal: true,
+    dot: true,
+    unquote: true,
+    strip_ctl: false,
+}
+.table();
+static SINGLE_VALUE: [ByteClass; 256] = Classes {
+    colon: false,
+    semicolon: false,
+    comma: false,
+    equal: false,
+    dot: false,
+    unquote: false,
+    strip_ctl: false,
+}
+.table();
+static COMMA_VALUES: [ByteClass; 256] = Classes {
+    colon: false,
+    semicolon: false,
+    comma: true,
+    equal: false,
+    dot: false,
+    unquote: false,
+    strip_ctl: false,
+}
+.table();
+static SEMICOLON_VALUES: [ByteClass; 256] = Classes {
+    colon: false,
+    semicolon: true,
+    comma: false,
+    equal: false,
+    dot: false,
+    unquote: false,
+    strip_ctl: false,
+}
+.table();
+static SEMICOLON_AND_COMMA_VALUES: [ByteClass; 256] = Classes {
+    colon: false,
+    semicolon: true,
+    comma: true,
+    equal: false,
+    dot: false,
+    unquote: false,
+    strip_ctl: false,
+}
+.table();
+static PARAM_VALUE: [ByteClass; 256] = Classes {
+    colon: true,
+    semicolon: true,
+    comma: true,
+    equal: false,
+    dot: false,
+    unquote: true,
+    strip_ctl: true,
+}
+.table();
+static RRULE_VALUE: [ByteClass; 256] = Classes {
+    colon: true,
+    semicolon: true,
+    comma: true,
+    equal: true,
+    dot: false,
+    unquote: false,
+    strip_ctl: false,
+}
+.table();
+
+/// How the next token is read: where it stops, and what is dropped from or
+/// unfolded into it.
+#[derive(Clone, Copy)]
+pub(crate) struct TokenMode {
+    classes: &'static [ByteClass; 256],
+    /// Leading and trailing whitespace is not part of the token.
+    skip_ws: bool,
+    /// A line that ends in `=` continues on the next (quoted-printable soft
+    /// line break).
+    pub(crate) unfold_qp: bool,
+    /// A line of base64 characters continues the value, even when it does
+    /// not begin with whitespace.
+    pub(crate) unfold_b64: bool,
+}
+
+impl TokenMode {
+    const fn new(classes: &'static [ByteClass; 256], skip_ws: bool) -> Self {
+        TokenMode {
+            classes,
+            skip_ws,
+            unfold_qp: false,
+            unfold_b64: false,
+        }
+    }
+
+    /// A property or parameter name.
+    pub(crate) const IANA_TOKEN: TokenMode = TokenMode::new(&IANA_TOKEN, true);
+    /// A property name that a vCard group and a `.` may precede.
+    pub(crate) const GROUP_OR_IANA_TOKEN: TokenMode = TokenMode::new(&GROUP_OR_IANA_TOKEN, true);
+    /// The rest of the line.
+    pub(crate) const SINGLE_VALUE: TokenMode = TokenMode::new(&SINGLE_VALUE, false);
+    pub(crate) const COMMA_VALUES: TokenMode = TokenMode::new(&COMMA_VALUES, true);
+    pub(crate) const SEMICOLON_VALUES: TokenMode = TokenMode::new(&SEMICOLON_VALUES, false);
+    pub(crate) const SEMICOLON_AND_COMMA_VALUES: TokenMode =
+        TokenMode::new(&SEMICOLON_AND_COMMA_VALUES, false);
+    pub(crate) const PARAM_VALUE: TokenMode = TokenMode::new(&PARAM_VALUE, true);
+    pub(crate) const RRULE_VALUE: TokenMode = TokenMode::new(&RRULE_VALUE, true);
+}
+
+impl<'x> Parser<'x> {
+    fn try_unfold(&mut self) -> bool {
+        if matches!(self.input.get(self.pos), Some(b' ' | b'\t')) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
     }
 
     fn is_base64_continuation(&self, idx: usize) -> bool {
@@ -143,29 +241,62 @@ impl<'x> Parser<'x> {
     }
 
     pub(crate) fn token(&mut self) -> Option<Token<'x>> {
+        let input = self.input;
+        let mode = self.mode;
+        let classes = mode.classes;
         let mut offset_start = usize::MAX;
         let mut offset_end = usize::MAX;
         let mut last_idx = 0;
         let mut in_quote = false;
         let stop_char;
+        // Empty while the token is a slice of the input; it is copied here
+        // once something is dropped from, or unescaped in, the middle of it.
         let mut buf: Vec<u8> = vec![];
         let mut skipped_ws = usize::MAX;
 
         'outer: loop {
-            let (idx, ch) = if let Some(next) = self.iter.next() {
-                next
-            } else if offset_start != usize::MAX {
-                stop_char = StopChar::Lf;
-                break;
-            } else {
-                return None;
+            let idx = self.pos;
+            let Some(&ch) = input.get(idx) else {
+                if offset_start != usize::MAX {
+                    stop_char = StopChar::Lf;
+                    break;
+                } else {
+                    return None;
+                }
             };
+            self.pos += 1;
             last_idx = idx;
 
-            match ch {
-                b' ' | b'\t' => {
+            let class = classes[ch as usize];
+            let class = if in_quote && matches!(class, COLON..=DOT) {
+                ORDINARY
+            } else {
+                class
+            };
+
+            match class {
+                ORDINARY => {
+                    // Take the run of ordinary bytes at once.
+                    let mut end = self.pos;
+                    while let Some(&next) = input.get(end)
+                        && classes[next as usize] == ORDINARY
+                    {
+                        end += 1;
+                    }
+                    self.pos = end;
+                    if offset_start == usize::MAX {
+                        offset_start = idx;
+                    }
+                    offset_end = end - 1;
+                    skipped_ws = usize::MAX;
+
+                    if !buf.is_empty() {
+                        buf.extend_from_slice(&input[idx..end]);
+                    }
+                }
+                WHITESPACE => {
                     // Ignore leading and trailing whitespace (unless in a quoted string)
-                    if in_quote || !self.skip_ws || buf.last().is_some_and(|lch| lch != ch) {
+                    if in_quote || !mode.skip_ws || buf.last().is_some_and(|&lch| lch != ch) {
                         if offset_start == usize::MAX {
                             offset_start = idx;
                         }
@@ -173,38 +304,38 @@ impl<'x> Parser<'x> {
                         skipped_ws = usize::MAX;
 
                         if !buf.is_empty() {
-                            buf.push(*ch);
+                            buf.push(ch);
                         }
                     } else if skipped_ws == usize::MAX {
                         skipped_ws = idx;
                     }
                 }
-                b'\r' => {}
-                b'\n' => {
-                    if self.unfold_qp
-                        && buf.last().or_else(|| self.input.get(offset_end)).copied() == Some(b'=')
+                CR => {}
+                LF => {
+                    if mode.unfold_qp
+                        && buf.last().or_else(|| input.get(offset_end)).copied() == Some(b'=')
                     {
                         offset_end = idx;
 
                         if !buf.is_empty() {
-                            buf.push(*ch);
+                            buf.push(ch);
                         }
                     } else if self.try_unfold() {
                         if buf.is_empty() && offset_start != usize::MAX {
-                            buf.extend_from_slice(&self.input[offset_start..=offset_end]);
+                            buf.extend_from_slice(&input[offset_start..=offset_end]);
                         }
 
                         if skipped_ws != usize::MAX && !buf.is_empty() {
                             buf.extend(
-                                self.input[skipped_ws..idx]
+                                input[skipped_ws..idx]
                                     .iter()
                                     .filter(|ch| matches!(ch, b' ' | b'\t')),
                             );
                         }
                         skipped_ws = usize::MAX;
-                    } else if self.unfold_b64 && self.is_base64_continuation(idx) {
+                    } else if mode.unfold_b64 && self.is_base64_continuation(idx) {
                         if buf.is_empty() && offset_start != usize::MAX {
-                            buf.extend_from_slice(&self.input[offset_start..=offset_end]);
+                            buf.extend_from_slice(&input[offset_start..=offset_end]);
                         }
                         skipped_ws = usize::MAX;
                     } else {
@@ -212,17 +343,20 @@ impl<'x> Parser<'x> {
                         break;
                     }
                 }
-                b'\\' => {
+                BACKSLASH => {
                     let mut next_ch = b'\\';
                     let mut next_offset_end = idx;
-                    while let Some((idx, ch)) = self.iter.next() {
+                    while let Some(&ch) = input.get(self.pos) {
+                        let idx = self.pos;
+                        self.pos += 1;
                         match ch {
                             b'\t' | b'\r' => {}
                             b'\n' => {
                                 if self.try_unfold() {
-                                    if let Some((idx, ch)) = self.iter.next() {
-                                        next_ch = *ch;
-                                        next_offset_end = idx;
+                                    if let Some(&ch) = input.get(self.pos) {
+                                        next_ch = ch;
+                                        next_offset_end = self.pos;
+                                        self.pos += 1;
                                         break;
                                     }
                                 } else {
@@ -232,7 +366,7 @@ impl<'x> Parser<'x> {
                                 }
                             }
                             _ => {
-                                next_ch = *ch;
+                                next_ch = ch;
                                 next_offset_end = idx;
                                 break;
                             }
@@ -240,12 +374,12 @@ impl<'x> Parser<'x> {
                     }
                     if offset_start != usize::MAX {
                         if buf.is_empty() {
-                            buf.extend_from_slice(&self.input[offset_start..=offset_end]);
+                            buf.extend_from_slice(&input[offset_start..=offset_end]);
                         }
 
                         if skipped_ws != usize::MAX {
                             buf.extend(
-                                self.input[skipped_ws..idx]
+                                input[skipped_ws..idx]
                                     .iter()
                                     .filter(|ch| matches!(ch, b' ' | b'\t')),
                             );
@@ -261,43 +395,33 @@ impl<'x> Parser<'x> {
                     });
                     offset_end = next_offset_end;
                 }
-                b'"' if self.unquote => {
+                QUOTE => {
                     in_quote = !in_quote;
                 }
-                b':' if !in_quote && self.stop_colon => {
+                COLON => {
                     stop_char = StopChar::Colon;
                     break;
                 }
-                b';' if !in_quote && self.stop_semicolon => {
+                SEMICOLON => {
                     stop_char = StopChar::Semicolon;
                     break;
                 }
-                b',' if !in_quote && self.stop_comma => {
+                COMMA => {
                     stop_char = StopChar::Comma;
                     break;
                 }
-                b'=' if !in_quote && self.stop_equal => {
+                EQUAL => {
                     stop_char = StopChar::Equal;
                     break;
                 }
-                b'.' if !in_quote && self.stop_dot => {
+                DOT => {
                     stop_char = StopChar::Dot;
                     break;
                 }
-                0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F | 0x7F if self.strip_ctl => {
-                    if buf.is_empty() && offset_start != usize::MAX {
-                        buf.extend_from_slice(&self.input[offset_start..=offset_end]);
-                    }
-                }
+                // CONTROL
                 _ => {
-                    if offset_start == usize::MAX {
-                        offset_start = idx;
-                    }
-                    offset_end = idx;
-                    skipped_ws = usize::MAX;
-
-                    if !buf.is_empty() {
-                        buf.push(*ch);
+                    if buf.is_empty() && offset_start != usize::MAX {
+                        buf.extend_from_slice(&input[offset_start..=offset_end]);
                     }
                 }
             }
@@ -310,7 +434,7 @@ impl<'x> Parser<'x> {
         if buf.is_empty() {
             if offset_start != usize::MAX {
                 Some(Token {
-                    text: Cow::Borrowed(&self.input[offset_start..=offset_end]),
+                    text: Cow::Borrowed(&input[offset_start..=offset_end]),
                     start: offset_start,
                     end: offset_end,
                     stop_char,

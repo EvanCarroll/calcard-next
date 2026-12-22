@@ -7,13 +7,13 @@
 //! Data that made the library panic or never return, or that a debug
 //! assertion rejected, is converted or reported as an error.
 
-#![cfg(feature = "jmap")]
+#![cfg(feature = "js")]
 
 use calcard_next::{
     common::timezone::Tz,
     error::ConvertError,
     icalendar::{ICalendar, ICalendarComponent, ICalendarComponentType},
-    jscalendar::{JSCalendar, import::ConversionOptions},
+    jscalendar::{JSCalendar, import::JSCalendarConversionOptions},
 };
 use jiff::tz::Offset;
 
@@ -33,7 +33,7 @@ fn calendar(components: Vec<ICalendarComponent>) -> ICalendar {
 fn convert_error(ical: ICalendar) -> ConvertError {
     let report = ical
         .clone()
-        .into_jscalendar_with_report::<String, String>(ConversionOptions::default())
+        .into_jscalendar_with_report::<String, String>(JSCalendarConversionOptions::default())
         .map(|_| ())
         .unwrap_err();
     let error = ical
@@ -117,7 +117,8 @@ fn a_component_that_contains_itself() {
     for (ical, written) in loops() {
         assert_eq!(ical.to_string(), written);
         let _ = ical.clone().into_jscalendar::<String, String>();
-        let _ = ical.into_jscalendar_with_report::<String, String>(ConversionOptions::default());
+        let _ = ical
+            .into_jscalendar_with_report::<String, String>(JSCalendarConversionOptions::default());
     }
 }
 

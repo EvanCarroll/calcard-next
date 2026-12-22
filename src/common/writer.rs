@@ -5,7 +5,6 @@
  */
 
 use super::parser::Timestamp;
-use crate::vcard::Jscomp;
 use std::fmt::{Display, Write};
 
 pub(crate) const MAX_LINE_LEN: usize = 75;
@@ -99,18 +98,23 @@ pub(crate) fn write_text(
     escape_semicolon: bool,
     escape_comma: bool,
 ) -> std::fmt::Result {
-    for ch in value.chars() {
-        match ch {
-            '\r' => out.write_atomic("\\r")?,
-            '\n' => out.write_atomic("\\n")?,
-            '\\' => out.write_atomic("\\\\")?,
-            ';' if escape_semicolon => out.write_atomic("\\;")?,
-            ',' if escape_comma => out.write_atomic("\\,")?,
-            _ => out.write_char(ch)?,
-        }
+    // The text between two escaped characters is written at once.
+    let mut written = 0;
+    for (pos, byte) in value.bytes().enumerate() {
+        let escaped = match byte {
+            b'\r' => "\\r",
+            b'\n' => "\\n",
+            b'\\' => "\\\\",
+            b';' if escape_semicolon => "\\;",
+            b',' if escape_comma => "\\,",
+            _ => continue,
+        };
+        out.write_str(&value[written..pos])?;
+        out.write_atomic(escaped)?;
+        written = pos + 1;
     }
 
-    Ok(())
+    out.write_str(&value[written..])
 }
 
 pub(crate) fn write_bytes(out: &mut impl Write, value: &[u8]) -> std::fmt::Result {
@@ -154,19 +158,33 @@ pub(crate) fn write_param_value(out: &mut impl LineWriter, value: &str) -> std::
     Ok(())
 }
 
-pub(crate) fn write_jscomps(out: &mut impl LineWriter, values: &[Jscomp]) -> std::fmt::Result {
+/// An item of a JSCOMPS parameter (RFC 9555, Section 3.3.2), read from its
+/// native type or from the archived form of it.
+pub(crate) enum JscompRef<'x> {
+    Entry { position: u32, value: u32 },
+    Separator(&'x str),
+}
+
+pub(crate) trait JscompView {
+    fn view(&self) -> JscompRef<'_>;
+}
+
+pub(crate) fn write_jscomps<J: JscompView>(
+    out: &mut impl LineWriter,
+    values: &[J],
+) -> std::fmt::Result {
     for (pos, item) in values.iter().enumerate() {
         if pos > 0 {
             out.write_atomic(";")?;
         }
-        match item {
-            Jscomp::Entry { position, value } => {
+        match item.view() {
+            JscompRef::Entry { position, value } => {
                 write!(out, "{position}")?;
-                if *value > 0 {
+                if value > 0 {
                     write!(out, ",{value}")?;
                 }
             }
-            Jscomp::Separator(s) => {
+            JscompRef::Separator(s) => {
                 if !s.is_empty() {
                     out.write_atomic("s,")?;
 

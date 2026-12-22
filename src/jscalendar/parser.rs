@@ -26,22 +26,20 @@ impl<'x, I: JSCalendarId, B: JSCalendarId> JSCalendar<'x, I, B> {
     /// Parses JSCalendar data and checks the `@type` of each object (see
     /// [`JSCalendar::validate`]).
     pub fn parse(json: &'x str) -> Result<Self, ParseError> {
-        let calendar = Value::parse_json(json)
-            .map(JSCalendar)
-            .map_err(ParseError::Json)?;
-        calendar.validate()?;
+        let mut calendar = JSCalendar::new(Value::parse_json(json)?);
+        calendar.check()?;
         Ok(calendar)
     }
 
     pub fn to_string_pretty(&self) -> String {
-        serde_json::to_string_pretty(&self.0).unwrap_or_default()
+        serde_json::to_string_pretty(self.as_value()).unwrap_or_default()
     }
 }
 
 impl<I: JSCalendarId, B: JSCalendarId> Element for JSCalendarValue<I, B> {
     type Property = JSCalendarProperty<I>;
 
-    fn try_parse<P>(key: &Key<'_, Self::Property>, value: &str) -> Option<Self> {
+    fn try_parse(key: &Key<'_, Self::Property>, value: &str) -> Option<Self> {
         if let Key::Property(prop) = key {
             match prop.patch_or_prop() {
                 JSCalendarProperty::Type => JSCalendarType::from_str(value)
@@ -215,11 +213,68 @@ impl<I: JSCalendarId> crate::json::Property for JSCalendarProperty<I> {
     }
 
     fn to_cow(&self) -> Cow<'static, str> {
-        self.to_string()
+        JSCalendarProperty::to_cow(self)
+    }
+
+    fn text_is_constant(&self) -> bool {
+        !matches!(
+            self,
+            JSCalendarProperty::LinkRelation(_)
+                | JSCalendarProperty::DateTime(_)
+                | JSCalendarProperty::Pointer(_)
+                | JSCalendarProperty::IdValue(_)
+                | JSCalendarProperty::IdReference(_)
+        )
+    }
+
+    fn write_text(&self, out: &mut dyn std::fmt::Write) -> std::fmt::Result {
+        match self {
+            JSCalendarProperty::LinkRelation(relation) => out.write_str(relation.as_str()),
+            JSCalendarProperty::DateTime(date_time) => date_time.write_rfc3339(out),
+            JSCalendarProperty::Pointer(pointer) => write!(out, "{pointer}"),
+            JSCalendarProperty::IdValue(id) => write!(out, "{id}"),
+            JSCalendarProperty::IdReference(id) => write!(out, "#{id}"),
+            constant => out.write_str(&constant.to_cow()),
+        }
+    }
+
+    fn text_differs(&self, other: &Self) -> bool {
+        // Two property names, two ids or two date-times that are not equal:
+        // no two properties have the same name.
+        (self.is_name() && other.is_name())
+            || matches!(
+                (self, other),
+                (
+                    JSCalendarProperty::DateTime(_),
+                    JSCalendarProperty::DateTime(_)
+                ) | (
+                    JSCalendarProperty::IdValue(_),
+                    JSCalendarProperty::IdValue(_)
+                ) | (
+                    JSCalendarProperty::IdReference(_),
+                    JSCalendarProperty::IdReference(_)
+                )
+            )
     }
 }
 
 impl<I: JSCalendarId> JSCalendarProperty<I> {
+    /// Whether this is the name of a property, rather than a key of a map.
+    fn is_name(&self) -> bool {
+        !matches!(
+            self,
+            JSCalendarProperty::DateTime(_)
+                | JSCalendarProperty::LinkDisplay(_)
+                | JSCalendarProperty::VirtualLocationFeature(_)
+                | JSCalendarProperty::ParticipantRole(_)
+                | JSCalendarProperty::RelationValue(_)
+                | JSCalendarProperty::LinkRelation(_)
+                | JSCalendarProperty::Pointer(_)
+                | JSCalendarProperty::IdValue(_)
+                | JSCalendarProperty::IdReference(_)
+        )
+    }
+
     fn patch_or_prop(&self) -> &JSCalendarProperty<I> {
         if let JSCalendarProperty::Pointer(ptr) = self
             && let Some(JsonPointerItem::Key(Key::Property(prop))) = ptr.last()

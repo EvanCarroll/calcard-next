@@ -12,8 +12,8 @@ use crate::{
     Entry, Parser, Token,
     common::{
         CalendarScale, Data, Encoding, IanaParse, IanaType,
-        parser::{Boolean, Integer, Timestamp, parse_digits, parse_small_digits},
-        tokenizer::StopChar,
+        parser::{Boolean, Integer, LegacyEncoding, Timestamp, parse_digits},
+        tokenizer::{StopChar, TokenMode},
     },
     diagnostic::DiagnosticKind,
     vcard::{
@@ -21,14 +21,13 @@ use crate::{
         VCardProperty, VCardSex,
     },
 };
-use std::{borrow::Cow, iter::Peekable, slice::Iter};
+use std::{iter::Peekable, slice::Iter};
 
 struct Params {
     params: Vec<VCardParameter>,
     stop_char: StopChar,
     data_types: Vec<IanaType<VCardValueType, String>>,
-    charset: Option<String>,
-    encoding: Option<Encoding>,
+    legacy: LegacyEncoding,
     group_name: Option<String>,
 }
 
@@ -40,13 +39,12 @@ impl Parser<'_> {
 
         'outer: loop {
             // Fetch property name
-            self.expect_iana_token();
-            self.stop_dot = true;
+            self.mode = TokenMode::GROUP_OR_IANA_TOKEN;
             let mut token = match self.token() {
                 Some(token) => token,
                 None => break,
             };
-            self.stop_dot = false;
+            self.mode = TokenMode::IANA_TOKEN;
             let line_start = token.start;
 
             let mut params = Params {
@@ -54,8 +52,7 @@ impl Parser<'_> {
                 stop_char: token.stop_char,
                 data_types: Vec::new(),
                 group_name: None,
-                encoding: None,
-                charset: None,
+                legacy: LegacyEncoding::default(),
             };
 
             // Parse group name
@@ -75,18 +72,10 @@ impl Parser<'_> {
                     self.vcard_parameters(&mut params);
                 }
                 StopChar::Colon => {}
-                StopChar::Lf => {
-                    // Invalid line
-                    if name.is_empty() {
-                        continue;
-                    } else if !self.strict {
-                        let name = Token::new(name).into_string();
-                        self.note(line_start, &name, DiagnosticKind::Skipped);
-                        continue;
-                    } else {
-                        return Entry::InvalidLine(Token::new(name).into_string());
-                    }
-                }
+                StopChar::Lf => match self.line_without_value(line_start, name) {
+                    Some(invalid) => return invalid,
+                    None => continue,
+                },
                 _ => {}
             }
 
@@ -124,37 +113,37 @@ impl Parser<'_> {
 
                 let is_structured = match multi_value {
                     ValueSeparator::None => {
-                        self.expect_single_value();
+                        self.mode = TokenMode::SINGLE_VALUE;
                         false
                     }
                     ValueSeparator::Comma => {
-                        self.expect_multi_value_comma();
+                        self.mode = TokenMode::COMMA_VALUES;
                         false
                     }
                     ValueSeparator::Semicolon => {
-                        self.expect_multi_value_semicolon();
+                        self.mode = TokenMode::SEMICOLON_VALUES;
                         false
                     }
                     ValueSeparator::SemicolonAndComma => {
-                        self.expect_multi_value_semicolon_and_comma();
+                        self.mode = TokenMode::SEMICOLON_AND_COMMA_VALUES;
                         true
                     }
                     ValueSeparator::Skip => {
                         is_valid = entry.name == VCardProperty::End;
-                        self.expect_single_value();
+                        self.mode = TokenMode::SINGLE_VALUE;
                         self.token();
                         break 'outer;
                     }
                 };
-                match params.encoding {
+                match params.legacy.encoding {
                     Some(Encoding::Base64) => {
                         if multi_value != ValueSeparator::None {
-                            self.expect_single_value();
+                            self.mode = TokenMode::SINGLE_VALUE;
                         }
-                        self.unfold_b64 = true;
+                        self.mode.unfold_b64 = true;
                     }
                     Some(Encoding::QuotedPrintable) => {
-                        self.unfold_qp = true;
+                        self.mode.unfold_qp = true;
                     }
                     _ => {}
                 }
@@ -171,42 +160,15 @@ impl Parser<'_> {
                     };
 
                     // Decode old vCard
-                    if let Some(encoding) = params.encoding {
-                        let (bytes, default_encoding) = match encoding {
-                            Encoding::Base64 => {
-                                (encodify::base64::LENIENT.decode(&token.text).ok(), None)
-                            }
-                            Encoding::QuotedPrintable => (
-                                encodify::qp::BODY
-                                    .decode(&token.text)
-                                    .ok()
-                                    .map(Cow::into_owned),
-                                "iso-8859-1".into(),
-                            ),
-                        };
-                        if let Some(bytes) = bytes {
-                            if let Some(decoded) = params
-                                .charset
-                                .as_deref()
-                                .or(default_encoding)
-                                .and_then(|charset| {
-                                    crate::common::charset::decode(charset.as_bytes(), &bytes)
-                                })
-                            {
-                                token.text = Cow::Owned(decoded.into_bytes());
-                            } else if std::str::from_utf8(&bytes).is_ok() {
-                                token.text = Cow::Owned(bytes);
-                            } else {
-                                entry.values.push(VCardValue::Binary(Data {
-                                    data: bytes,
-                                    content_type: None,
-                                }));
-                                if is_eol {
-                                    break;
-                                } else {
-                                    continue;
-                                }
-                            }
+                    if let Some(bytes) = params.legacy.decode(&mut token) {
+                        entry.values.push(VCardValue::Binary(Data {
+                            data: bytes,
+                            content_type: None,
+                        }));
+                        if is_eol {
+                            break;
+                        } else {
+                            continue;
                         }
                     }
 
@@ -394,44 +356,9 @@ impl Parser<'_> {
 
     fn vcard_parameters(&mut self, params: &mut Params) {
         while params.stop_char == StopChar::Semicolon {
-            self.expect_iana_token();
-            let token = match self.token() {
-                Some(token) => token,
-                None => {
-                    params.stop_char = StopChar::Lf;
-                    break;
-                }
+            let Some(param_name) = self.parameter(&mut params.stop_char) else {
+                break;
             };
-
-            // Obtain parameter values
-            let param_name = token.text;
-            params.stop_char = token.stop_char;
-            if !matches!(
-                params.stop_char,
-                StopChar::Lf | StopChar::Colon | StopChar::Semicolon
-            ) {
-                if params.stop_char != StopChar::Equal {
-                    params.stop_char = self.seek_param_value_or_eol();
-                }
-                if params.stop_char == StopChar::Equal {
-                    self.expect_param_value();
-                    while !matches!(
-                        params.stop_char,
-                        StopChar::Lf | StopChar::Colon | StopChar::Semicolon
-                    ) {
-                        match self.token() {
-                            Some(token) => {
-                                params.stop_char = token.stop_char;
-                                self.token_buf.push(token);
-                            }
-                            None => {
-                                params.stop_char = StopChar::Lf;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
 
             let param_values = &mut params.params;
             if let Some(param_name) = VCardParameterName::try_parse(param_name.as_ref()) {
@@ -447,17 +374,21 @@ impl Parser<'_> {
                             .extend(self.token_buf.drain(..).map(Into::into));
                     }
                     VCardParameterName::Pref | VCardParameterName::Index => {
-                        if let Some(value) = self.buf_parse_one::<IanaType<Integer, String>>() {
+                        // A number that is not a 32-bit unsigned integer is
+                        // kept as text, not turned into another number.
+                        if let Some(token) = self.token_buf.pop() {
+                            let value = match Integer::parse(token.text.as_ref())
+                                .and_then(|value| u32::try_from(value.0).ok())
+                            {
+                                Some(value) => VCardParameterValue::Integer(value),
+                                None => VCardParameterValue::Text(token.into_string()),
+                            };
                             param_values.push(VCardParameter {
                                 name: param_name,
-                                value: match value {
-                                    IanaType::Iana(value) => {
-                                        VCardParameterValue::Integer(value.0 as u32)
-                                    }
-                                    IanaType::Other(value) => VCardParameterValue::Text(value),
-                                },
+                                value,
                             });
                         }
+                        self.token_buf.clear();
                     }
                     VCardParameterName::Calscale => {
                         if let Some(value) = self.buf_parse_one::<IanaType<CalendarScale, String>>()
@@ -510,48 +441,7 @@ impl Parser<'_> {
                     }
                     VCardParameterName::Jscomps => {
                         if let Some(text) = self.raw_token() {
-                            let mut jscomps = Vec::with_capacity(4);
-                            for (item_pos, item) in text.split(';').enumerate() {
-                                if let Some(item) = item.strip_prefix("s,") {
-                                    let mut sep = String::with_capacity(item.len());
-                                    let mut last_is_escape = false;
-
-                                    for ch in item.chars() {
-                                        if ch == '\\' && !last_is_escape {
-                                            last_is_escape = true;
-                                            continue;
-                                        }
-                                        last_is_escape = false;
-                                        sep.push(ch);
-                                    }
-
-                                    jscomps.push(Jscomp::Separator(sep));
-                                } else if item_pos != 0 {
-                                    let mut position = None;
-                                    let mut value = None;
-
-                                    for (pos, item) in item.split(',').enumerate() {
-                                        if pos == 0 {
-                                            position = item.parse::<u32>().ok();
-                                        } else if pos == 1 {
-                                            value = item.parse::<u32>().ok();
-                                        }
-                                    }
-
-                                    if let Some(position) = position {
-                                        jscomps.push(Jscomp::Entry {
-                                            position,
-                                            value: value.unwrap_or_default(),
-                                        });
-                                    }
-                                } else {
-                                    jscomps.push(Jscomp::Separator(item.to_string()));
-                                }
-                            }
-
-                            param_values.push(VCardParameter::jscomps(
-                                VCardParameterValue::Jscomps(jscomps),
-                            ));
+                            param_values.push(VCardParameter::jscomps(parse_jscomps(&text)));
                         }
                         self.token_buf.clear();
                     }
@@ -569,91 +459,58 @@ impl Parser<'_> {
                     Some(typ) if self.token_buf.is_empty() => {
                         param_values.push(VCardParameter::typ(VCardParameterValue::Type(typ)));
                     }
-                    _ => match param_name.first() {
-                        Some(b'c' | b'C')
-                            if param_name.as_ref().eq_ignore_ascii_case(b"charset") =>
-                        {
-                            for token in self.token_buf.drain(..) {
-                                params.charset = token.into_string().into();
-                            }
+                    _ if self.legacy_parameter(&param_name, &mut params.legacy) => {}
+                    _ => {
+                        let name = VCardParameterName::Other(Token::new(param_name).into_string());
+                        if self.token_buf.is_empty() {
+                            param_values.push(VCardParameter::new(name, VCardParameterValue::Null));
+                        } else {
+                            param_values.extend(self.token_buf.drain(..).map(|token| {
+                                VCardParameter::new(
+                                    name.clone(),
+                                    VCardParameterValue::Text(token.into_string()),
+                                )
+                            }));
                         }
-                        Some(b'e' | b'E')
-                            if param_name.as_ref().eq_ignore_ascii_case(b"encoding") =>
-                        {
-                            for token in self.token_buf.drain(..) {
-                                params.encoding = Encoding::parse(token.text.as_ref());
-                            }
-                        }
-                        _ => {
-                            if params.encoding.is_none()
-                                && param_name.eq_ignore_ascii_case(b"base64")
-                            {
-                                params.encoding = Some(Encoding::Base64);
-                            } else {
-                                let name =
-                                    VCardParameterName::Other(Token::new(param_name).into_string())
-                                        .clone();
-                                if !self.token_buf.is_empty() {
-                                    param_values.extend(self.token_buf.drain(..).map(|token| {
-                                        VCardParameter::new(
-                                            name.clone(),
-                                            VCardParameterValue::Text(token.into_string()),
-                                        )
-                                    }));
-                                } else {
-                                    param_values
-                                        .push(VCardParameter::new(name, VCardParameterValue::Null));
-                                }
-                            }
-                        }
-                    },
+                    }
                 }
             }
         }
     }
 }
 
+/// Parses the text of `token` with `parse` into a date-time, which must
+/// then have a part set, or returns its text.
+fn partial_date_time(
+    token: Token<'_>,
+    parse: impl FnOnce(&mut PartialDateTime, &mut Peekable<Iter<'_, u8>>),
+) -> std::result::Result<PartialDateTime, String> {
+    let mut dt = PartialDateTime::default();
+    parse(&mut dt, &mut token.text.iter().peekable());
+    if !dt.is_null() {
+        Ok(dt)
+    } else {
+        Err(token.into_string())
+    }
+}
+
 impl Token<'_> {
     pub(crate) fn into_vcard_date(self) -> std::result::Result<PartialDateTime, String> {
-        let mut dt = PartialDateTime::default();
-        dt.parse_vcard_date(&mut self.text.iter().peekable());
-        if !dt.is_null() {
-            Ok(dt)
-        } else {
-            Err(self.into_string())
-        }
+        partial_date_time(self, PartialDateTime::parse_vcard_date)
     }
 
     pub(crate) fn into_vcard_date_and_or_datetime(
         self,
     ) -> std::result::Result<PartialDateTime, String> {
-        let mut dt = PartialDateTime::default();
-        dt.parse_vcard_date_and_or_time(&mut self.text.iter().peekable());
-        if !dt.is_null() {
-            Ok(dt)
-        } else {
-            Err(self.into_string())
-        }
+        partial_date_time(self, PartialDateTime::parse_vcard_date_and_or_time)
     }
 
     pub(crate) fn into_vcard_date_time(self) -> std::result::Result<PartialDateTime, String> {
-        let mut dt = PartialDateTime::default();
-        dt.parse_vcard_date_time(&mut self.text.iter().peekable());
-        if !dt.is_null() {
-            Ok(dt)
-        } else {
-            Err(self.into_string())
-        }
+        partial_date_time(self, PartialDateTime::parse_vcard_date_time)
     }
 
     pub(crate) fn into_vcard_time(self) -> std::result::Result<PartialDateTime, String> {
-        let mut dt = PartialDateTime::default();
-        dt.parse_vcard_time(&mut self.text.iter().peekable(), false);
-        if !dt.is_null() {
-            Ok(dt)
-        } else {
-            Err(self.into_string())
-        }
+        partial_date_time(self, |dt, iter| dt.parse_vcard_time(iter, false))
     }
 
     pub(crate) fn into_vcard_timestamp_or_legacy(
@@ -819,17 +676,17 @@ impl PartialDateTime {
         parse_digits(iter, &mut self.year, 4, true);
         if self.year.is_some() && iter.peek() == Some(&&b'-') {
             iter.next();
-            parse_small_digits(iter, &mut self.month, 2, true);
+            parse_digits(iter, &mut self.month, 2, true);
         } else {
-            parse_small_digits(iter, &mut self.month, 2, true);
-            parse_small_digits(iter, &mut self.day, 2, false);
+            parse_digits(iter, &mut self.month, 2, true);
+            parse_digits(iter, &mut self.day, 2, false);
         }
     }
 
     pub fn parse_vcard_date_noreduc(&mut self, iter: &mut Peekable<Iter<'_, u8>>) {
         parse_digits(iter, &mut self.year, 4, true);
-        parse_small_digits(iter, &mut self.month, 2, true);
-        parse_small_digits(iter, &mut self.day, 2, false);
+        parse_digits(iter, &mut self.month, 2, true);
+        parse_digits(iter, &mut self.day, 2, false);
     }
 
     pub fn parse_vcard_time(&mut self, iter: &mut Peekable<Iter<'_, u8>>, mut notrunc: bool) {
@@ -837,7 +694,7 @@ impl PartialDateTime {
             match iter.peek() {
                 Some(b'0'..=b'9') => {
                     notrunc = true;
-                    parse_small_digits(iter, part, 2, false);
+                    parse_digits(iter, part, 2, false);
                 }
                 Some(b'-') if !notrunc => {
                     iter.next();
@@ -847,4 +704,42 @@ impl PartialDateTime {
         }
         self.parse_zone(iter);
     }
+}
+
+/// Reads the value of a JSCOMPS parameter (RFC 9555, Section 3.3.1). A
+/// semicolon that is escaped belongs to its separator. A positional entry
+/// without a valid position is left out.
+pub(crate) fn parse_jscomps(text: &str) -> Vec<Jscomp> {
+    let mut is_escaped = false;
+    let items = text.split(|ch| {
+        let is_end = ch == ';' && !is_escaped;
+        is_escaped = ch == '\\' && !is_escaped;
+        is_end
+    });
+
+    let mut jscomps = Vec::with_capacity(4);
+    for (index, item) in items.enumerate() {
+        if let Some(item) = item.strip_prefix("s,") {
+            let mut separator = String::with_capacity(item.len());
+            let mut is_escaped = false;
+            for ch in item.chars() {
+                is_escaped = ch == '\\' && !is_escaped;
+                if !is_escaped {
+                    separator.push(ch);
+                }
+            }
+            jscomps.push(Jscomp::Separator(separator));
+        } else if index == 0 {
+            jscomps.push(Jscomp::Separator(item.to_string()));
+        } else {
+            let mut indexes = item.split(',').map(|index| index.parse::<u32>().ok());
+            if let Some(position) = indexes.next().flatten() {
+                jscomps.push(Jscomp::Entry {
+                    position,
+                    value: indexes.next().flatten().unwrap_or_default(),
+                });
+            }
+        }
+    }
+    jscomps
 }

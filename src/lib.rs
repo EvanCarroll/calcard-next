@@ -19,26 +19,25 @@
         clippy::unwrap_used
     )
 )]
-use common::tokenizer::{StopChar, Token};
+use common::{
+    IanaParse,
+    tokenizer::{StopChar, Token, TokenMode},
+};
 use diagnostic::{Diagnostic, DiagnosticKind, Location};
 use icalendar::{ICalendar, ICalendarComponentType};
-use std::{
-    borrow::Cow,
-    iter::{Enumerate, Peekable},
-    slice::Iter,
-};
+use std::borrow::Cow;
 use vcard::VCard;
 
 pub mod common;
-pub mod datecalc;
+pub(crate) mod datecalc;
 pub mod diagnostic;
 pub mod error;
 pub mod icalendar;
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 pub mod jscalendar;
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 pub mod jscontact;
-#[cfg(feature = "jmap")]
+#[cfg(feature = "js")]
 pub mod json;
 pub mod vcard;
 
@@ -59,18 +58,10 @@ pub enum Entry {
 
 pub struct Parser<'x> {
     pub(crate) input: &'x [u8],
-    pub(crate) iter: Peekable<Enumerate<Iter<'x, u8>>>,
+    /// The offset of the next byte to read.
+    pub(crate) pos: usize,
     pub(crate) strict: bool,
-    pub(crate) stop_colon: bool,
-    pub(crate) stop_semicolon: bool,
-    pub(crate) stop_comma: bool,
-    pub(crate) stop_equal: bool,
-    pub(crate) stop_dot: bool,
-    pub(crate) unfold_qp: bool,
-    pub(crate) unfold_b64: bool,
-    pub(crate) unquote: bool,
-    pub(crate) skip_ws: bool,
-    pub(crate) strip_ctl: bool,
+    pub(crate) mode: TokenMode,
     pub(crate) token_buf: Vec<Token<'x>>,
     pub(crate) last_token_end: usize,
     /// What the lenient parser skipped or repaired, when collected.
@@ -85,18 +76,9 @@ impl<'x> Parser<'x> {
         let input = input.as_bytes();
         Self {
             input,
-            iter: input.iter().enumerate().peekable(),
+            pos: 0,
             strict: false,
-            stop_colon: true,
-            stop_semicolon: true,
-            stop_comma: true,
-            stop_equal: true,
-            stop_dot: false,
-            unfold_qp: false,
-            unfold_b64: false,
-            unquote: true,
-            skip_ws: false,
-            strip_ctl: false,
+            mode: TokenMode::IANA_TOKEN,
             token_buf: Vec::with_capacity(10),
             last_token_end: usize::MAX,
             diagnostics: None,
@@ -154,7 +136,7 @@ impl<'x> Parser<'x> {
     }
 
     pub fn entry(&mut self) -> Entry {
-        self.expect_iana_token();
+        self.mode = TokenMode::IANA_TOKEN;
 
         loop {
             if let Some(token) = self.token() {
@@ -164,26 +146,14 @@ impl<'x> Parser<'x> {
                 {
                     if let Some(token) = self.token() {
                         if token.stop_char == StopChar::Lf {
-                            hashify::fnc_map_ignore_case!(token.text.as_ref(),
-                                b"VCARD" => { return self.vcard(); },
-                                b"VCALENDAR" => { return self.icalendar(ICalendarComponentType::VCalendar); },
-                                b"VEVENT" => { return self.icalendar(ICalendarComponentType::VEvent); },
-                                b"VTODO" => { return self.icalendar(ICalendarComponentType::VTodo); },
-                                b"VJOURNAL" => { return self.icalendar(ICalendarComponentType::VJournal); },
-                                b"VFREEBUSY" => { return self.icalendar(ICalendarComponentType::VFreebusy); },
-                                b"VTIMEZONE" => { return self.icalendar(ICalendarComponentType::VTimezone); },
-                                b"VALARM" => { return self.icalendar(ICalendarComponentType::VAlarm); },
-                                b"STANDARD" => { return self.icalendar(ICalendarComponentType::Standard); },
-                                b"DAYLIGHT" => { return self.icalendar(ICalendarComponentType::Daylight); },
-                                b"VAVAILABILITY" => { return self.icalendar(ICalendarComponentType::VAvailability); },
-                                b"AVAILABLE" => { return self.icalendar(ICalendarComponentType::Available); },
-                                b"PARTICIPANT" => { return self.icalendar(ICalendarComponentType::Participant); },
-                                b"VLOCATION" => { return self.icalendar(ICalendarComponentType::VLocation); },
-                                b"VRESOURCE" => { return self.icalendar(ICalendarComponentType::VResource); },
-                                _ => {
-                                    return self.icalendar(ICalendarComponentType::Other(token.into_string()));
-                                }
-                            )
+                            if token.text.eq_ignore_ascii_case(b"VCARD") {
+                                return self.vcard();
+                            }
+                            let component_type = ICalendarComponentType::parse(token.text.as_ref())
+                                .unwrap_or_else(|| {
+                                    ICalendarComponentType::Other(token.into_string())
+                                });
+                            return self.icalendar(component_type);
                         }
                     } else {
                         return Entry::Eof;
@@ -194,7 +164,7 @@ impl<'x> Parser<'x> {
                 let mut token_end = token.end;
 
                 if token.stop_char != StopChar::Lf {
-                    self.expect_single_value();
+                    self.mode = TokenMode::SINGLE_VALUE;
                     while let Some(token) = self.token() {
                         token_end = token.end;
                         if token.stop_char == StopChar::Lf {
