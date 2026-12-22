@@ -16,6 +16,22 @@ parsing, generating and converting iCalendar/JSCalendar and vCard/JSContact.
 - Don't avoid restructuring code, or reformatting the lines you touch, to keep
   the diff small. Review a large diff carefully rather than shrinking it.
 
+## Robustness
+
+- The library follows the robustness principle (Postel's law): **be
+  conservative in what it writes and liberal in what it reads.** Make a best
+  effort to parse and convert iCalendar, vCard, JSCalendar and JSContact data
+  that does not conform, as long as it does not deviate too much from the
+  standard. Output must conform.
+- A fix must not lose or misread data, but it should not reject input either
+  where a reasonable reading exists: prefer ignoring the part that cannot be
+  used, or keeping it unconverted so that it round-trips, over an error.
+- **Flag any change that makes the library stricter about its input** (a new
+  error, a rejected value, a property that no longer converts) to the owner
+  before making it, with what real data it would affect. Do not treat
+  "the specification forbids it" as enough reason on its own.
+- Open items are in `TODO.md`.
+
 ## Commits
 
 - **Never add a `Co-Authored-By` trailer**, or any other AI attribution

@@ -9,3 +9,4 @@ specs/
 !README.md
 !AGENTS.md
 tests/golden/*.actual
+!TODO.md
