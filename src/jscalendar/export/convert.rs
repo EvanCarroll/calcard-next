@@ -330,6 +330,34 @@ impl ICalendar {
                             Some(Value::Str(_))
                         ))
                         .then(|| value.clone());
+                        // The properties that convert to parameters of the
+                        // ATTENDEE, which a participant without a
+                        // "calendarAddress" does not have: they are carried as
+                        // they are instead.
+                        let attendee_properties = if unaddressed.is_some() {
+                            value
+                                .as_mut_vec()
+                                .extract_if(.., |(sub_property, _)| {
+                                    matches!(
+                                        sub_property,
+                                        Key::Property(
+                                            JSCalendarProperty::DelegatedFrom
+                                                | JSCalendarProperty::DelegatedTo
+                                                | JSCalendarProperty::Email
+                                                | JSCalendarProperty::ExpectReply
+                                                | JSCalendarProperty::Kind
+                                                | JSCalendarProperty::MemberOf
+                                                | JSCalendarProperty::ParticipationStatus
+                                                | JSCalendarProperty::Progress
+                                                | JSCalendarProperty::Roles
+                                                | JSCalendarProperty::SentBy
+                                        )
+                                    )
+                                })
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
                         let mut entry = ICalendarEntry::new(ICalendarProperty::Attendee);
                         let mut participant =
                             ICalendarComponent::new(ICalendarComponentType::Participant);
@@ -676,6 +704,16 @@ impl ICalendar {
                                 Value::Object(unaddressed),
                             );
                             continue;
+                        }
+                        for (sub_property, value) in attendee_properties {
+                            component.insert_jsprop(
+                                &[
+                                    property.to_string().as_ref(),
+                                    name.to_string().as_ref(),
+                                    sub_property.to_string().as_ref(),
+                                ],
+                                value,
+                            );
                         }
 
                         /*

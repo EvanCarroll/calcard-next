@@ -176,6 +176,51 @@ fn a_participant_without_an_address_is_kept() {
     );
 }
 
+/// Without a "calendarAddress" there is no ATTENDEE to carry what converts to
+/// its parameters, even when the participant has a PARTICIPANT component.
+#[test]
+fn a_participant_without_an_address_keeps_its_attendee_properties() {
+    let json = r#"{"@type": "Group", "version": "2.0", "entries": [{
+        "@type": "Event", "uid": "a", "start": "2026-01-01T09:00:00",
+        "participants": {
+            "p1": {
+                "@type": "Participant", "name": "Zoe", "description": "Brings the cake",
+                "email": "zoe@example.com", "kind": "individual", "expectReply": true,
+                "participationStatus": "declined", "sentBy": "mailto:pa@example.com",
+                "roles": {"chair": true, "x-role": true},
+                "delegatedTo": "mailto:b@example.com", "delegatedFrom": "mailto:c@example.com",
+                "memberOf": {"mailto:team@example.com": true}
+            },
+            "p2": {
+                "@type": "Participant", "percentComplete": 40, "progress": "in-process",
+                "roles": {"optional": true}
+            }
+        }
+    }]}"#;
+    let source = JSCalendar::<String, String>::parse(json).unwrap();
+    let ical = source.clone().into_icalendar().unwrap();
+    let text = ical.to_string();
+    assert_eq!(text.matches("BEGIN:PARTICIPANT").count(), 2, "{text}");
+    assert!(!text.contains("ATTENDEE"), "{text}");
+
+    let back = ical.into_jscalendar::<String, String>().unwrap();
+    let participants = |json: &str| {
+        let mut json: serde_json::Value = serde_json::from_str(json).unwrap();
+        let mut participants = json["entries"][0]["participants"].take();
+        for id in ["p1", "p2"] {
+            participants[id]
+                .as_object_mut()
+                .unwrap()
+                .remove("iCalendar");
+        }
+        participants
+    };
+    assert_eq!(
+        participants(&back.to_string_pretty()),
+        participants(&source.to_string_pretty())
+    );
+}
+
 #[test]
 fn time_zone_ids_that_are_not_zones() {
     for id in 0..=u16::MAX {
